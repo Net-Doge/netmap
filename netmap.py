@@ -435,7 +435,6 @@ function toggleSubnet(subnet) {{
 
 // Drag state
 let dragNode = null;
-let dragStartX = 0, dragStartY = 0;
 let isDragging = false;
 
 const sigmaContainer = document.getElementById("container");
@@ -486,13 +485,13 @@ renderer.on("clickNode", ({{ node }}) => {{
 }});
 
 // Drag gateway = move group
+let dragLastEvt = null;
 renderer.on("downNode", ({{ node, event }}) => {{
     const attrs = graph.getNodeAttributes(node);
     if (attrs.nodeType !== "gateway") return;
     dragNode = node;
-    dragStartX = attrs.x;
-    dragStartY = attrs.y;
     isDragging = false;
+    dragLastEvt = null;
     renderer.getCamera().disable();
 }});
 
@@ -503,28 +502,35 @@ renderer.getMouseCaptor().on("mousemovebody", (e) => {{
     }}
     if (!dragNode) return;
     isDragging = true;
-    const pos = renderer.viewportToGraph({{x: e.x, y: e.y}});
-    const dx = pos.x - dragStartX;
-    const dy = pos.y - dragStartY;
-    graph.setNodeAttribute(dragNode, "x", pos.x);
-    graph.setNodeAttribute(dragNode, "y", pos.y);
-    const attrs = graph.getNodeAttributes(dragNode);
-    if (expanded.has(attrs.subnet)) {{
-        const hosts = SUBNET_HOSTS[attrs.subnet] || [];
-        hosts.forEach(h => {{
-            if (graph.hasNode(h.id)) {{
-                graph.setNodeAttribute(h.id, "x", pos.x + h.ox);
-                graph.setNodeAttribute(h.id, "y", pos.y + h.oy);
-            }}
-        }});
+
+    if (dragLastEvt) {{
+        const prev = renderer.viewportToGraph({{x: dragLastEvt.x, y: dragLastEvt.y}});
+        const curr = renderer.viewportToGraph({{x: e.x, y: e.y}});
+        const dx = curr.x - prev.x;
+        const dy = curr.y - prev.y;
+
+        const gwAttrs = graph.getNodeAttributes(dragNode);
+        graph.setNodeAttribute(dragNode, "x", gwAttrs.x + dx);
+        graph.setNodeAttribute(dragNode, "y", gwAttrs.y + dy);
+
+        if (expanded.has(gwAttrs.subnet)) {{
+            const hosts = SUBNET_HOSTS[gwAttrs.subnet] || [];
+            hosts.forEach(h => {{
+                if (graph.hasNode(h.id)) {{
+                    const ha = graph.getNodeAttributes(h.id);
+                    graph.setNodeAttribute(h.id, "x", ha.x + dx);
+                    graph.setNodeAttribute(h.id, "y", ha.y + dy);
+                }}
+            }});
+        }}
     }}
-    dragStartX = pos.x;
-    dragStartY = pos.y;
+    dragLastEvt = {{x: e.x, y: e.y}};
 }});
 
 renderer.getMouseCaptor().on("mouseup", () => {{
     if (dragNode) {{
         dragNode = null;
+        dragLastEvt = null;
         renderer.getCamera().enable();
         setTimeout(() => {{ isDragging = false; }}, 100);
     }}
