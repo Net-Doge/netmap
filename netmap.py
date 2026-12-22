@@ -113,18 +113,22 @@ def trace_host(ip, timeout=2, max_hops=30, source=None):
 def get_local_ips():
     local = set()
     try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            local.add(info[4][0])
+        result = subprocess.run(
+            ["ip", "-4", "addr", "show"],
+            capture_output=True, text=True, timeout=5
+        )
+        for m in re.finditer(r"inet\s+(\d+\.\d+\.\d+\.\d+)", result.stdout):
+            local.add(m.group(1))
     except Exception:
         pass
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("8.8.8.8", 80))
-        local.add(s.getsockname()[0])
-        s.close()
-    except Exception:
-        pass
+    if not local:
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                local.add(info[4][0])
+        except Exception:
+            pass
     local.discard("127.0.0.1")
+    local.discard("127.0.1.1")
     return local
 
 
