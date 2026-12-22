@@ -117,18 +117,19 @@ def get_nic_dns():
     return nic_dns
 
 
-def resolve_ip(ip, dns_server=None, timeout=2):
-    if dns_server:
-        try:
-            result = subprocess.run(
-                ["dig", "-x", ip, f"@{dns_server}", "+short", "+time=" + str(timeout), "+tries=1"],
-                capture_output=True, text=True, timeout=timeout + 2
-            )
-            name = result.stdout.strip().rstrip(".")
-            if name and not re.match(r"^;", name) and "NXDOMAIN" not in name:
-                return ip, name
-        except Exception:
-            pass
+def resolve_ip(ip, dns_servers=None, timeout=2):
+    if dns_servers:
+        for srv in dns_servers:
+            try:
+                result = subprocess.run(
+                    ["dig", "-x", ip, f"@{srv}", "+short", f"+time={int(timeout)}", "+tries=1"],
+                    capture_output=True, text=True, timeout=timeout + 2
+                )
+                name = result.stdout.strip().rstrip(".")
+                if name and not re.match(r"^;", name) and "NXDOMAIN" not in name:
+                    return ip, name
+            except Exception:
+                continue
     try:
         hostname = socket.gethostbyaddr(ip)[0]
         return ip, hostname
@@ -136,21 +137,13 @@ def resolve_ip(ip, dns_server=None, timeout=2):
         return ip, ""
 
 
-def resolve_all(ips, workers=100, timeout=2, local_ips=None, nic_dns=None):
+def resolve_all(ips, workers=100, timeout=2, dns_servers=None):
     hostnames = {}
     total = len(ips)
     done = 0
 
-    def _resolve(ip):
-        dns = None
-        if nic_dns and local_ips:
-            src = pick_source(ip, local_ips)
-            if src and src in nic_dns:
-                dns = nic_dns[src][0]
-        return resolve_ip(ip, dns_server=dns, timeout=timeout)
-
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(_resolve, ip): ip for ip in ips}
+        futures = {pool.submit(resolve_ip, ip, dns_servers, timeout): ip for ip in ips}
         for f in as_completed(futures):
             ip, hostname = f.result()
             hostnames[ip] = hostname
@@ -976,31 +969,17 @@ def main():
     if local_ips:
         print(f"[+] Detected local NICs: {', '.join(sorted(local_ips))}")
 
-    nic_dns = {}
+    dns_servers = args.dns or []
     if not args.no_dns:
-        if args.dns:
-            nic_dns = {}
-            for srv in args.dns:
-                src = pick_source(srv, local_ips)
-                if src:
-                    nic_dns.setdefault(src, []).append(srv)
-                else:
-                    for lip in local_ips:
-                        nic_dns.setdefault(lip, []).append(srv)
-            print(f"[+] DNS servers mapped via routing:")
-        else:
-            nic_dns = get_nic_dns()
-        if nic_dns:
-            for lip, servers in sorted(nic_dns.items()):
-                print(f"    NIC {lip} -> DNS {', '.join(servers)}")
-
-    hostnames = {}
-    if not args.no_dns:
+        if dns_servers:
+            print(f"[+] DNS servers: {', '.join(dns_servers)}")
+        hostnames = {}
         print(f"[*] Resolving hostnames ({args.dns_workers} threads, {args.dns_timeout}s timeout)...")
-        hostnames = resolve_all(list(hosts.keys()), workers=args.dns_workers, timeout=args.dns_timeout, local_ips=local_ips, nic_dns=nic_dns)
+        hostnames = resolve_all(list(hosts.keys()), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers)
         resolved = sum(1 for v in hostnames.values() if v)
         print(f"[+] Resolved {resolved}/{len(hosts)} hostnames.")
     else:
+        hostnames = {}
         print("[*] DNS skipped.")
 
     routes = {}
@@ -1019,7 +998,7 @@ def main():
                         router_ips.add(h)
             if router_ips:
                 print(f"[*] Resolving {len(router_ips)} router hostnames...")
-                rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout, local_ips=local_ips, nic_dns=nic_dns)
+                rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers)
                 hostnames.update(rhn)
 
     scanner_ips = set()
