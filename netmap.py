@@ -1014,14 +1014,15 @@ function loadPositions(pos) {{
 function runForceLayout() {{
     if (typeof ForceAtlas2 !== "undefined") {{
         const settings = ForceAtlas2.inferSettings(graph);
-        settings.gravity = 1;
-        settings.scalingRatio = 10;
+        settings.gravity = 0.5;
+        settings.scalingRatio = 30;
         settings.barnesHutOptimize = true;
-        settings.slowDown = 5;
-        ForceAtlas2.assign(graph, {{settings: settings, iterations: 200}});
+        settings.strongGravityMode = false;
+        settings.slowDown = 3;
+        ForceAtlas2.assign(graph, {{settings: settings, iterations: 500}});
     }} else {{
         const nodes = graph.nodes();
-        for (let iter = 0; iter < 300; iter++) {{
+        for (let iter = 0; iter < 500; iter++) {{
             const forces = {{}};
             nodes.forEach(n => forces[n] = {{fx: 0, fy: 0}});
             for (let i = 0; i < nodes.length; i++) {{
@@ -1030,7 +1031,7 @@ function runForceLayout() {{
                     const b = graph.getNodeAttributes(nodes[j]);
                     let dx = a.x - b.x, dy = a.y - b.y;
                     let d2 = dx*dx + dy*dy + 1;
-                    let rep = 500 / d2;
+                    let rep = 2000 / d2;
                     forces[nodes[i]].fx += dx * rep;
                     forces[nodes[i]].fy += dy * rep;
                     forces[nodes[j]].fx -= dx * rep;
@@ -1042,7 +1043,7 @@ function runForceLayout() {{
                 const b = graph.getNodeAttributes(tgt);
                 let dx = b.x - a.x, dy = b.y - a.y;
                 let d = Math.sqrt(dx*dx + dy*dy) + 0.1;
-                let attr = (d - 20) * 0.01;
+                let attr = (d - 40) * 0.005;
                 forces[src].fx += dx * attr;
                 forces[src].fy += dy * attr;
                 forces[tgt].fx -= dx * attr;
@@ -1050,8 +1051,8 @@ function runForceLayout() {{
             }});
             nodes.forEach(n => {{
                 const a = graph.getNodeAttributes(n);
-                graph.setNodeAttribute(n, "x", a.x + Math.max(-5, Math.min(5, forces[n].fx)));
-                graph.setNodeAttribute(n, "y", a.y + Math.max(-5, Math.min(5, forces[n].fy)));
+                graph.setNodeAttribute(n, "x", a.x + Math.max(-8, Math.min(8, forces[n].fx)));
+                graph.setNodeAttribute(n, "y", a.y + Math.max(-8, Math.min(8, forces[n].fy)));
             }});
         }}
     }}
