@@ -606,7 +606,21 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
 <div id="container"></div>
 <div id="panel">
     <h2>NETMAP</h2>
-    <input id="search" type="text" placeholder="Search IP or port..." autocomplete="off">
+    <div style="display:flex;gap:6px;align-items:center">
+        <input id="search" type="text" placeholder="Search IP or port..." autocomplete="off" style="flex:1">
+        <div id="settings-wrap" style="position:relative">
+            <button id="btn-settings" class="ctrl-btn" style="font-size:14px;padding:4px 8px">&#9881;</button>
+            <div id="settings-menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:#161620;border:1px solid #3a3a4a;border-radius:5px;padding:6px;z-index:30;min-width:140px">
+                <button id="btn-expand-all" class="ctrl-btn" style="width:100%;margin-bottom:4px">Expand All</button>
+                <button id="btn-collapse-all" class="ctrl-btn" style="width:100%;margin-bottom:4px">Collapse All</button>
+                <button id="btn-layout" class="ctrl-btn" style="width:100%;margin-bottom:4px">Auto Layout</button>
+                <button id="btn-save" class="ctrl-btn" style="width:100%;margin-bottom:4px">Save Layout</button>
+                <button id="btn-load" class="ctrl-btn" style="width:100%;margin-bottom:4px">Load Layout</button>
+                <button id="btn-clear" class="ctrl-btn" style="width:100%">Clear Layout</button>
+                <input type="file" id="layout-file" style="display:none" accept=".json">
+            </div>
+        </div>
+    </div>
     <div id="stats">
         Hosts: <span>{total_hosts}</span><br>
         Open ports: <span>{total_ports}</span><br>
@@ -620,15 +634,6 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         <div class="subnet-tag" id="info-subnet"></div>
         <div class="ports" id="info-ports" style="margin-top:8px"></div>
         <div id="info-sources" style="color:#888;font-size:11px;margin-top:6px"></div>
-    </div>
-    <div id="controls" style="margin-top:8px;display:flex;gap:6px">
-        <button id="btn-expand-all" class="ctrl-btn">Expand All</button>
-        <button id="btn-collapse-all" class="ctrl-btn">Collapse All</button>
-        <button id="btn-layout" class="ctrl-btn">Auto Layout</button>
-        <button id="btn-save" class="ctrl-btn">Save Layout</button>
-        <button id="btn-load" class="ctrl-btn">Load Layout</button>
-        <button id="btn-clear" class="ctrl-btn">Clear Layout</button>
-        <input type="file" id="layout-file" style="display:none" accept=".json">
     </div>
     <div id="legend"></div>
 </div>
@@ -645,6 +650,15 @@ const SUBNET_HOSTS = {json.dumps(subnet_hosts, separators=(',', ':'))};
 const ROUTERS = {json.dumps(router_nodes, separators=(',', ':'))};
 const SCANNERS = {json.dumps(scanner_nodes, separators=(',', ':'))};
 const ROUTE_EDGES = {json.dumps(route_edges, separators=(',', ':'))};
+
+const settingsBtn = document.getElementById("btn-settings");
+const settingsMenu = document.getElementById("settings-menu");
+settingsBtn.onclick = (e) => {{
+    e.stopPropagation();
+    settingsMenu.style.display = settingsMenu.style.display === "none" ? "block" : "none";
+}};
+document.addEventListener("click", () => {{ settingsMenu.style.display = "none"; }});
+settingsMenu.addEventListener("click", (e) => {{ e.stopPropagation(); }});
 
 const graph = new graphology.Graph({{multi: false, allowSelfLoops: false, type: "directed"}});
 const expanded = new Set();
