@@ -159,7 +159,7 @@ def color_for_subnet(subnet):
     return hsl_to_hex(hue, 70, 55)
 
 
-def build_html(hosts, hostnames, routes, host_sources, output_path):
+def build_html(hosts, hostnames, routes, host_sources, scanner_ip, output_path):
     """Generate standalone HTML with sigma.js network map."""
     subnets = defaultdict(list)
     for ip in hosts:
@@ -264,8 +264,27 @@ def build_html(hosts, hostnames, routes, host_sources, output_path):
             for ip in ips:
                 host_to_gw[ip] = gw
 
+    scanner_node = None
+    if scanner_ip:
+        hn = hostnames.get(scanner_ip, "")
+        label = f"{hn} ({scanner_ip})" if hn else scanner_ip
+        scanner_node = {
+            "id": scanner_ip,
+            "label": f"SCANNER: {label}",
+            "x": 0,
+            "y": 0,
+            "size": 18,
+            "color": "#44ff44",
+            "subnet": subnet_of(scanner_ip),
+            "hostname": hn,
+            "ports": "",
+            "port_count": 0,
+            "nodeType": "scanner",
+        }
+
     def resolve_hop(hop):
-        """Map a hop to a visible node: router stays as-is, scanned host maps to its gateway."""
+        if hop == scanner_ip:
+            return scanner_ip
         if hop in host_to_gw:
             return host_to_gw[hop]
         return hop
@@ -275,7 +294,7 @@ def build_html(hosts, hostnames, routes, host_sources, output_path):
         for subnet, rdata in routes.items():
             hops = rdata["hops"]
             for hop in hops:
-                if hop not in hosts:
+                if hop not in hosts and hop != scanner_ip:
                     router_set.add(hop)
             gw = subnet_gw_id.get(subnet)
             if not gw:
@@ -442,6 +461,7 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
 const GW_NODES = {json.dumps(gw_nodes, separators=(',', ':'))};
 const SUBNET_HOSTS = {json.dumps(subnet_hosts, separators=(',', ':'))};
 const ROUTERS = {json.dumps(router_nodes, separators=(',', ':'))};
+const SCANNER = {json.dumps(scanner_node, separators=(',', ':')) if scanner_node else 'null'};
 const ROUTE_EDGES = {json.dumps(route_edges, separators=(',', ':'))};
 
 const graph = new graphology.Graph({{multi: false, allowSelfLoops: false, type: "directed"}});
@@ -464,6 +484,15 @@ ROUTERS.forEach(n => {{
         }});
     }}
 }});
+
+if (SCANNER && !graph.hasNode(SCANNER.id)) {{
+    graph.addNode(SCANNER.id, {{
+        x: SCANNER.x, y: SCANNER.y, size: SCANNER.size, color: SCANNER.color,
+        label: SCANNER.label, hostname: SCANNER.hostname || "", subnet: SCANNER.subnet,
+        ports: "", port_count: 0, sources: "",
+        nodeType: "scanner", originalColor: SCANNER.color, originalSize: SCANNER.size
+    }});
+}}
 
 ROUTE_EDGES.forEach(e => {{
     if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
@@ -658,7 +687,7 @@ renderer.on("enterNode", ({{ node }}) => {{
     const hn = attrs.hostname ? `<div class="tt-hn">${{attrs.hostname}}</div>` : "";
     const ports = attrs.ports ? `<div class="tt-ports">${{attrs.ports}}</div>` : "";
     const src = attrs.sources ? `<div style="color:#888;font-size:10px;margin-top:2px">src: ${{attrs.sources}}</div>` : "";
-    const ntype = attrs.nodeType === "router" ? `<div style="color:#ff6644;font-size:11px">[ROUTER]</div>` : attrs.nodeType === "gateway" ? `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>` : "";
+    const ntype = attrs.nodeType === "scanner" ? `<div style="color:#44ff44;font-size:11px">[SCANNER]</div>` : attrs.nodeType === "router" ? `<div style="color:#ff6644;font-size:11px">[ROUTER]</div>` : attrs.nodeType === "gateway" ? `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>` : "";
     tooltip.innerHTML = `<div class="tt-ip">${{node.startsWith("gw:") ? node.replace("gw:","") : node}}</div>${{ntype}}${{hn}}${{ports}}${{src}}`;
     tooltip.style.display = "block";
     containerEl.style.cursor = "pointer";
@@ -792,6 +821,7 @@ def main():
     parser.add_argument("--traceroute", action="store_true", help="run traceroute per /24 subnet (needs root)")
     parser.add_argument("--trace-workers", type=int, default=20, help="concurrent traceroute threads (default: 20)")
     parser.add_argument("--max-hops", type=int, default=30, help="max hops per traceroute (default: 30)")
+    parser.add_argument("--scanner", type=str, default=None, help="override scanner IP (auto-detected by default)")
     args = parser.parse_args()
 
     hosts = {}
@@ -840,8 +870,29 @@ def main():
                 rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout)
                 hostnames.update(rhn)
 
+    scanner_ip = args.scanner
+    if not scanner_ip:
+        try:
+            local_ips = set()
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                local_ips.add(info[4][0])
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.connect(("8.8.8.8", 80))
+                local_ips.add(s.getsockname()[0])
+            finally:
+                s.close()
+            for lip in local_ips:
+                if lip in hosts or (routes and any(lip in rd["hops"] for rd in routes.values())):
+                    scanner_ip = lip
+                    break
+            if scanner_ip:
+                print(f"[+] Auto-detected scanner: {scanner_ip}")
+        except Exception:
+            pass
+
     print("[*] Building map...")
-    build_html(hosts, hostnames, routes, dict(host_sources), args.outfile)
+    build_html(hosts, hostnames, routes, dict(host_sources), scanner_ip, args.outfile)
 
 
 if __name__ == "__main__":
