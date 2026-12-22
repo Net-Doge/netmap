@@ -683,6 +683,8 @@ const ROUTE_EDGES = {json.dumps(route_edges, separators=(',', ':'))};
 const SCAN_TIMES = {json.dumps({t: datetime.fromtimestamp(mt).strftime('%Y-%m-%d %H:%M') for t, mt in scan_times.items()}, separators=(',', ':'))};
 const LATEST_TAGS = {json.dumps(sorted(latest_tags), separators=(',', ':'))};
 
+let activeFilter = "all";
+
 const settingsBtn = document.getElementById("btn-settings");
 const settingsMenu = document.getElementById("settings-menu");
 settingsBtn.onclick = (e) => {{
@@ -855,7 +857,6 @@ function drawStaleRings() {{
 renderer.on("afterRender", drawStaleRings);
 
 // Last Seen filter
-let activeFilter = "all";
 document.getElementById("filter-scan").onchange = (e) => {{
     activeFilter = e.target.value;
     renderer.refresh();
