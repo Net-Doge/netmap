@@ -159,7 +159,7 @@ def color_for_subnet(subnet):
     return hsl_to_hex(hue, 70, 55)
 
 
-def build_html(hosts, hostnames, routes, output_path):
+def build_html(hosts, hostnames, routes, host_sources, output_path):
     """Generate standalone HTML with sigma.js network map."""
     subnets = defaultdict(list)
     for ip in hosts:
@@ -205,6 +205,7 @@ def build_html(hosts, hostnames, routes, output_path):
             size = max(4, min(14, 3 + len(ports) * 2))
             ox = (i % cols) * 3.5 - (cols * 3.5) / 2
             oy = (i // cols) * 3.5 + 4
+            sources = sorted(host_sources.get(ip, []))
             host_list.append({
                 "id": ip,
                 "label": label,
@@ -216,6 +217,7 @@ def build_html(hosts, hostnames, routes, output_path):
                 "hostname": hn,
                 "ports": port_str,
                 "port_count": len(ports),
+                "sources": ", ".join(sources),
                 "nodeType": "host",
             })
         subnet_hosts[subnet] = host_list
@@ -356,6 +358,7 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         <div id="info-hostname" style="color:#8a8aff;font-size:12px;margin-bottom:4px"></div>
         <div class="subnet-tag" id="info-subnet"></div>
         <div class="ports" id="info-ports" style="margin-top:8px"></div>
+        <div id="info-sources" style="color:#888;font-size:11px;margin-top:6px"></div>
     </div>
     <div id="controls" style="margin-top:8px;display:flex;gap:6px">
         <button id="btn-expand-all" class="ctrl-btn">Expand All</button>
@@ -413,7 +416,7 @@ function expandSubnet(subnet) {{
                 x: gwAttrs.x + h.ox, y: gwAttrs.y + h.oy,
                 size: h.size, color: h.color,
                 label: h.label, hostname: h.hostname || "", subnet: h.subnet,
-                ports: h.ports, port_count: h.port_count,
+                ports: h.ports, port_count: h.port_count, sources: h.sources || "",
                 nodeType: "host", originalColor: h.color, originalSize: h.size
             }});
             try {{ graph.addEdge(gwId, h.id, {{color: "#2a2a35", size: 0.3}}); }} catch(ex) {{}}
@@ -506,6 +509,7 @@ renderer.on("clickNode", ({{ node }}) => {{
     infoSubnet.style.background = attrs.originalColor;
     infoSubnet.style.color = "#000";
     infoPorts.textContent = attrs.ports || "none";
+    document.getElementById("info-sources").textContent = attrs.sources ? "scans: " + attrs.sources : "";
     infoDiv.style.display = "block";
 }});
 
@@ -587,8 +591,9 @@ renderer.on("enterNode", ({{ node }}) => {{
     const attrs = graph.getNodeAttributes(node);
     const hn = attrs.hostname ? `<div class="tt-hn">${{attrs.hostname}}</div>` : "";
     const ports = attrs.ports ? `<div class="tt-ports">${{attrs.ports}}</div>` : "";
+    const src = attrs.sources ? `<div style="color:#888;font-size:10px;margin-top:2px">src: ${{attrs.sources}}</div>` : "";
     const ntype = attrs.nodeType === "router" ? `<div style="color:#ff6644;font-size:11px">[ROUTER]</div>` : attrs.nodeType === "gateway" ? `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>` : "";
-    tooltip.innerHTML = `<div class="tt-ip">${{node.startsWith("gw:") ? node.replace("gw:","") : node}}</div>${{ntype}}${{hn}}${{ports}}`;
+    tooltip.innerHTML = `<div class="tt-ip">${{node.startsWith("gw:") ? node.replace("gw:","") : node}}</div>${{ntype}}${{hn}}${{ports}}${{src}}`;
     tooltip.style.display = "block";
     containerEl.style.cursor = "pointer";
 }});
@@ -724,15 +729,18 @@ def main():
     args = parser.parse_args()
 
     hosts = {}
+    host_sources = defaultdict(set)
     for infile in args.infile:
         if not os.path.isfile(infile):
             sys.exit(f"File not found: {infile}")
+        tag = os.path.basename(infile)
         print(f"[*] Parsing {infile}...")
         parsed = parse_masscan(infile)
         for ip, ports in parsed.items():
             existing = set(hosts.get(ip, []))
             existing.update(ports)
             hosts[ip] = list(existing)
+            host_sources[ip].add(tag)
         print(f"    {len(parsed)} hosts from this file.")
     if not hosts:
         sys.exit("No hosts found in scan data.")
@@ -767,7 +775,7 @@ def main():
                 hostnames.update(rhn)
 
     print("[*] Building map...")
-    build_html(hosts, hostnames, routes, args.outfile)
+    build_html(hosts, hostnames, routes, dict(host_sources), args.outfile)
 
 
 if __name__ == "__main__":
