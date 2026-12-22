@@ -13,6 +13,7 @@ import subprocess
 import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 
 
 def parse_masscan_json(path):
@@ -306,7 +307,7 @@ def color_for_subnet(subnet):
     return hsl_to_hex(hue, 70, 55)
 
 
-def build_html(hosts, hostnames, routes, host_sources, scanner_ips, output_path):
+def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts, scan_times, output_path):
     """Generate standalone HTML with sigma.js network map."""
     subnets = defaultdict(list)
     for ip in hosts:
@@ -390,6 +391,13 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, output_path)
             ox = (i % cols) * spacing - (cols * spacing) / 2
             oy = (i // cols) * spacing + spacing * 2
             sources = sorted(host_sources.get(ip, []))
+            stale = ip not in latest_hosts and len(scan_times) > 1
+            src_times = []
+            for s in sources:
+                if s in scan_times:
+                    src_times.append(f"{s} ({datetime.fromtimestamp(scan_times[s]).strftime('%Y-%m-%d %H:%M')})")
+                else:
+                    src_times.append(s)
             host_list.append({
                 "id": ip,
                 "label": label,
@@ -401,7 +409,8 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, output_path)
                 "hostname": hn,
                 "ports": port_str,
                 "port_count": len(ports),
-                "sources": ", ".join(sources),
+                "sources": ", ".join(src_times),
+                "stale": stale,
                 "nodeType": "host",
             })
         subnet_hosts[subnet] = host_list
@@ -618,6 +627,14 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
                 <button id="btn-load" class="ctrl-btn" style="width:100%;margin-bottom:4px">Load Layout</button>
                 <button id="btn-clear" class="ctrl-btn" style="width:100%">Clear Layout</button>
                 <input type="file" id="layout-file" style="display:none" accept=".json">
+                <div style="margin-top:6px;border-top:1px solid #3a3a4a;padding-top:6px">
+                    <label style="color:#aaa;font-size:11px;display:block;margin-bottom:3px">Last Seen Filter</label>
+                    <select id="filter-scan" class="ctrl-btn" style="width:100%;background:#1a1a2e;color:#ccc;border:1px solid #3a3a4a;padding:4px">
+                        <option value="all">All Hosts</option>
+                        <option value="latest">Latest Scan Only</option>
+                        <option value="stale">Stale Only</option>
+                    </select>
+                </div>
             </div>
         </div>
     </div>
@@ -650,6 +667,8 @@ const SUBNET_HOSTS = {json.dumps(subnet_hosts, separators=(',', ':'))};
 const ROUTERS = {json.dumps(router_nodes, separators=(',', ':'))};
 const SCANNERS = {json.dumps(scanner_nodes, separators=(',', ':'))};
 const ROUTE_EDGES = {json.dumps(route_edges, separators=(',', ':'))};
+const SCAN_TIMES = {json.dumps({t: datetime.fromtimestamp(mt).strftime('%Y-%m-%d %H:%M') for t, mt in scan_times.items()}, separators=(',', ':'))};
+const LATEST_TAGS = {json.dumps(sorted(latest_tags), separators=(',', ':'))};
 
 const settingsBtn = document.getElementById("btn-settings");
 const settingsMenu = document.getElementById("settings-menu");
@@ -705,12 +724,15 @@ function expandSubnet(subnet) {{
     const hosts = SUBNET_HOSTS[subnet] || [];
     hosts.forEach(h => {{
         if (!graph.hasNode(h.id)) {{
+            const isStale = h.stale || false;
+            const nodeColor = isStale ? "#443333" : h.color;
             graph.addNode(h.id, {{
                 x: gwAttrs.x + h.ox, y: gwAttrs.y + h.oy,
-                size: h.size, color: h.color,
+                size: h.size, color: nodeColor,
                 label: h.label, hostname: h.hostname || "", subnet: h.subnet,
                 ports: h.ports, port_count: h.port_count, sources: h.sources || "",
-                nodeType: "host", originalColor: h.color, originalSize: h.size
+                nodeType: "host", originalColor: nodeColor, originalSize: h.size,
+                stale: isStale, borderColor: isStale ? "#ff3333" : null
             }});
             try {{ graph.addEdge(gwId, h.id, {{color: "#2a2a35", size: 0.3}}); }} catch(ex) {{}}
         }}
@@ -752,6 +774,19 @@ let isDragging = false;
 const sigmaContainer = document.getElementById("container");
 
 const renderer = new Sigma(graph, sigmaContainer, {{
+    nodeReducer: (node, data) => {{
+        const res = {{ ...data }};
+        if (data.stale) {{
+            res.color = "#443333";
+        }}
+        if (activeFilter === "latest" && data.stale && data.nodeType === "host") {{
+            res.hidden = true;
+        }}
+        if (activeFilter === "stale" && !data.stale && data.nodeType === "host") {{
+            res.hidden = true;
+        }}
+        return res;
+    }},
     renderLabels: true,
     labelRenderedSizeThreshold: 6,
     labelColor: {{ color: "#dddddd" }},
@@ -774,6 +809,43 @@ const renderer = new Sigma(graph, sigmaContainer, {{
     }},
     hoverRenderer: () => {{}},
 }});
+
+// Red ring overlay for stale nodes
+const staleCanvas = document.createElement("canvas");
+staleCanvas.style.position = "absolute";
+staleCanvas.style.top = "0";
+staleCanvas.style.left = "0";
+staleCanvas.style.pointerEvents = "none";
+staleCanvas.style.zIndex = "5";
+sigmaContainer.style.position = "relative";
+sigmaContainer.appendChild(staleCanvas);
+
+function drawStaleRings() {{
+    const w = sigmaContainer.offsetWidth;
+    const h = sigmaContainer.offsetHeight;
+    staleCanvas.width = w;
+    staleCanvas.height = h;
+    const ctx = staleCanvas.getContext("2d");
+    ctx.clearRect(0, 0, w, h);
+    graph.forEachNode((node, attrs) => {{
+        if (!attrs.stale) return;
+        const pos = renderer.graphToViewport(attrs);
+        const r = attrs.size * renderer.getCamera().ratio * 1.8;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r + 3, 0, Math.PI * 2);
+        ctx.strokeStyle = "#ff3333";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    }});
+}}
+renderer.on("afterRender", drawStaleRings);
+
+// Last Seen filter
+let activeFilter = "all";
+document.getElementById("filter-scan").onchange = (e) => {{
+    activeFilter = e.target.value;
+    renderer.refresh();
+}};
 
 // Disable sigma double-click zoom
 renderer.getMouseCaptor().on("doubleClick", (e) => {{
@@ -886,8 +958,9 @@ renderer.on("enterNode", ({{ node }}) => {{
     const hn = attrs.hostname ? `<div class="tt-hn">${{attrs.hostname}}</div>` : "";
     const ports = attrs.ports ? `<div class="tt-ports">${{attrs.ports}}</div>` : "";
     const src = attrs.sources ? `<div style="color:#888;font-size:10px;margin-top:2px">src: ${{attrs.sources}}</div>` : "";
+    const staleTag = attrs.stale ? `<div style="color:#ff3333;font-size:11px;font-weight:bold">[STALE — not in latest scan]</div>` : "";
     const ntype = attrs.nodeType === "scanner" ? `<div style="color:#44ff44;font-size:11px">[SCANNER]</div>` : attrs.nodeType === "router" && attrs.originalColor === "#44ddff" ? `<div style="color:#44ddff;font-size:11px">[DEFAULT GATEWAY]</div>` : attrs.nodeType === "router" ? `<div style="color:#888;font-size:11px">[ROUTER]</div>` : attrs.nodeType === "gateway" ? `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>` : "";
-    tooltip.innerHTML = `<div class="tt-ip">${{node.startsWith("gw:") ? node.replace("gw:","") : node}}</div>${{ntype}}${{hn}}${{ports}}${{src}}`;
+    tooltip.innerHTML = `<div class="tt-ip">${{node.startsWith("gw:") ? node.replace("gw:","") : node}}</div>${{ntype}}${{staleTag}}${{hn}}${{ports}}${{src}}`;
     tooltip.style.display = "block";
     containerEl.style.cursor = "pointer";
 }});
@@ -1152,10 +1225,17 @@ def main():
 
     hosts = {}
     host_sources = defaultdict(set)
+    scan_times = {}
+    latest_time = 0
+    latest_hosts = set()
     for infile in args.infile:
         if not os.path.isfile(infile):
             sys.exit(f"File not found: {infile}")
         tag = os.path.basename(infile)
+        mtime = os.path.getmtime(infile)
+        scan_times[tag] = mtime
+        if mtime >= latest_time:
+            latest_time = mtime
         print(f"[*] Parsing {infile}...")
         parsed = parse_masscan(infile)
         for ip, ports in parsed.items():
@@ -1164,6 +1244,10 @@ def main():
             hosts[ip] = list(existing)
             host_sources[ip].add(tag)
         print(f"    {len(parsed)} hosts from this file.")
+    latest_tags = {t for t, mt in scan_times.items() if mt == latest_time}
+    for ip, tags in host_sources.items():
+        if tags & latest_tags:
+            latest_hosts.add(ip)
     if not hosts:
         sys.exit("No hosts found in scan data.")
     print(f"[*] {len(hosts)} unique hosts total.")
@@ -1215,7 +1299,7 @@ def main():
             print(f"[+] Scanner NICs in scan/routes: {', '.join(sorted(scanner_ips))}")
 
     print("[*] Building map...")
-    build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, args.outfile)
+    build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, args.outfile)
 
 
 if __name__ == "__main__":
