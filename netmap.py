@@ -117,12 +117,12 @@ def get_nic_dns():
     return nic_dns
 
 
-def _dig_resolve(ip, srv, timeout=2):
+def _dig_resolve(ip, srv, timeout=2, source=None):
     try:
-        result = subprocess.run(
-            ["dig", "-x", ip, f"@{srv}", "+short", f"+time={int(timeout)}", "+tries=1", "+retry=0"],
-            capture_output=True, text=True, timeout=timeout + 3
-        )
+        cmd = ["dig", "-x", ip, f"@{srv}", "+short", f"+time={int(timeout)}", "+tries=1", "+retry=0"]
+        if source:
+            cmd.extend(["-b", source])
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 3)
         for line in result.stdout.strip().split("\n"):
             name = line.strip().rstrip(".")
             if name and not name.startswith(";") and re.match(r"^[a-zA-Z0-9._-]+$", name):
@@ -132,7 +132,7 @@ def _dig_resolve(ip, srv, timeout=2):
     return ""
 
 
-def resolve_all(ips, workers=100, timeout=2, dns_servers=None):
+def resolve_all(ips, workers=100, timeout=2, dns_servers=None, local_ips=None):
     hostnames = {ip: "" for ip in ips}
     total = len(ips)
 
@@ -162,10 +162,14 @@ def resolve_all(ips, workers=100, timeout=2, dns_servers=None):
             unresolved = [ip for ip in ips if not hostnames[ip]]
             if not unresolved:
                 break
+            src = pick_source(srv, local_ips) if local_ips else None
+            if src:
+                print(f"    Trying DNS {srv} (via {src}) for {len(unresolved)} remaining...")
+            else:
+                print(f"    Trying DNS {srv} for {len(unresolved)} remaining...")
             done = 0
-            print(f"    Trying DNS {srv} for {len(unresolved)} remaining...")
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = {pool.submit(_dig_resolve, ip, srv, timeout): ip for ip in unresolved}
+                futures = {pool.submit(_dig_resolve, ip, srv, timeout, src): ip for ip in unresolved}
                 for f in as_completed(futures):
                     ip = futures[f]
                     name = f.result()
@@ -1002,7 +1006,7 @@ def main():
             print(f"[+] DNS servers: {', '.join(dns_servers)}")
         hostnames = {}
         print(f"[*] Resolving hostnames ({args.dns_workers} threads, {args.dns_timeout}s timeout)...")
-        hostnames = resolve_all(list(hosts.keys()), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers)
+        hostnames = resolve_all(list(hosts.keys()), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers, local_ips=local_ips)
         resolved = sum(1 for v in hostnames.values() if v)
         print(f"[+] Resolved {resolved}/{len(hosts)} hostnames.")
     else:
@@ -1025,7 +1029,7 @@ def main():
                         router_ips.add(h)
             if router_ips:
                 print(f"[*] Resolving {len(router_ips)} router hostnames...")
-                rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers)
+                rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers, local_ips=local_ips)
                 hostnames.update(rhn)
 
     scanner_ips = set()
