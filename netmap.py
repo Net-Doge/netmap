@@ -946,8 +946,8 @@ def main():
     parser.add_argument("--no-dns", action="store_true", help="skip reverse DNS resolution")
     parser.add_argument("--dns-workers", type=int, default=100, help="concurrent DNS threads (default: 100)")
     parser.add_argument("--dns-timeout", type=float, default=2, help="DNS timeout per host in seconds (default: 2)")
-    parser.add_argument("--dns-map", action="append", metavar="NIC_IP:DNS_SERVER",
-                        help="manual DNS server per NIC, e.g. --dns-map 192.168.4.237:192.168.4.1 --dns-map 172.16.0.5:10.0.0.53")
+    parser.add_argument("--dns", action="append", metavar="SERVER_IP",
+                        help="DNS server(s) to use, auto-mapped to NICs via routing table. Repeatable.")
     parser.add_argument("--traceroute", action="store_true", help="run traceroute per /24 subnet (needs root)")
     parser.add_argument("--trace-workers", type=int, default=20, help="concurrent traceroute threads (default: 20)")
     parser.add_argument("--max-hops", type=int, default=30, help="max hops per traceroute (default: 30)")
@@ -978,13 +978,16 @@ def main():
 
     nic_dns = {}
     if not args.no_dns:
-        if args.dns_map:
+        if args.dns:
             nic_dns = {}
-            for entry in args.dns_map:
-                if ":" in entry:
-                    nic_ip, dns_srv = entry.split(":", 1)
-                    nic_dns[nic_ip.strip()] = [dns_srv.strip()]
-            print(f"[+] Manual DNS map:")
+            for srv in args.dns:
+                src = pick_source(srv, local_ips)
+                if src:
+                    nic_dns.setdefault(src, []).append(srv)
+                else:
+                    for lip in local_ips:
+                        nic_dns.setdefault(lip, []).append(srv)
+            print(f"[+] DNS servers mapped via routing:")
         else:
             nic_dns = get_nic_dns()
         if nic_dns:
