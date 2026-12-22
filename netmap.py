@@ -335,7 +335,8 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, output_path)
         prev_val = val
 
     num_groups = len(supernets)
-    outer_radius = max(80, num_groups * 20)
+    num_routers = len(router_set)
+    outer_radius = max(120, num_groups * 30, num_routers * 5)
 
     gw_positions = {}
     gi = 0
@@ -456,29 +457,54 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, output_path)
                 if resolved[i] != resolved[i+1]:
                     route_edges.append({"source": resolved[i], "target": resolved[i+1]})
 
-    router_positions = {}
+    router_depth = {}
+    router_targets = defaultdict(set)
+    max_depth = 0
     if routes:
         for subnet, rdata in routes.items():
             hops = rdata["hops"]
-            gw_pos = gw_positions.get(subnet, (0, 0))
-            route_hops = [h for h in hops if h in router_set]
-            total = len(route_hops)
-            for di, hop in enumerate(route_hops):
-                t = (di + 1) / (total + 1)
-                px = gw_pos[0] * t
-                py = gw_pos[1] * t
-                if hop not in router_positions:
-                    router_positions[hop] = []
-                router_positions[hop].append((px, py))
+            route_routers = [h for h in hops if h in router_set]
+            for di, hop in enumerate(route_routers):
+                depth = di + 1
+                if hop not in router_depth:
+                    router_depth[hop] = depth
+                else:
+                    router_depth[hop] = min(router_depth[hop], depth)
+                router_targets[hop].add(subnet)
+                max_depth = max(max_depth, depth)
 
-    for rip in router_positions:
-        positions = router_positions[rip]
-        avg_x = sum(p[0] for p in positions) / len(positions)
-        avg_y = sum(p[1] for p in positions) / len(positions)
-        router_positions[rip] = (avg_x, avg_y)
+    depth_rings = defaultdict(list)
+    for rip, depth in router_depth.items():
+        depth_rings[depth].append(rip)
 
-    placed = set(router_positions.keys())
-    unplaced = router_set - placed
+    router_positions = {}
+    for depth in sorted(depth_rings.keys()):
+        ring_routers = depth_rings[depth]
+        ring_radius = outer_radius * (0.15 + 0.7 * depth / max(max_depth, 1))
+        for ri, rip in enumerate(sorted(ring_routers, key=lambda r: sorted(router_targets[r]))):
+            targets = router_targets[rip]
+            if targets:
+                target_angles = []
+                for t in targets:
+                    gp = gw_positions.get(t, (0, 0))
+                    target_angles.append(math.atan2(gp[1], gp[0]))
+                avg_angle = math.atan2(
+                    sum(math.sin(a) for a in target_angles) / len(target_angles),
+                    sum(math.cos(a) for a in target_angles) / len(target_angles)
+                )
+                spread = 0.3 / max(depth, 1)
+                ring_count = len([r for r in ring_routers
+                                  if router_targets[r] & targets])
+                offset = (ri - ring_count / 2) * spread
+                angle = avg_angle + offset
+            else:
+                angle = 2 * math.pi * ri / max(len(ring_routers), 1)
+            router_positions[rip] = (
+                ring_radius * math.cos(angle),
+                ring_radius * math.sin(angle)
+            )
+
+    unplaced = router_set - set(router_positions.keys())
     for ri, rip in enumerate(sorted(unplaced)):
         angle = 2 * math.pi * ri / max(len(unplaced), 1)
         r = outer_radius * 0.3
