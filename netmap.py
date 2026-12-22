@@ -89,11 +89,14 @@ def resolve_all(ips, workers=100, timeout=2):
     return hostnames
 
 
-def trace_host(ip, timeout=2, max_hops=30):
+def trace_host(ip, timeout=2, max_hops=30, source=None):
     try:
+        cmd = ["traceroute", "-n", "-q1", "-w", str(timeout), "-m", str(max_hops)]
+        if source:
+            cmd.extend(["-s", source])
+        cmd.append(ip)
         result = subprocess.run(
-            ["traceroute", "-n", "-q1", "-w", str(timeout), "-m", str(max_hops), ip],
-            capture_output=True, text=True, timeout=max_hops * timeout + 10
+            cmd, capture_output=True, text=True, timeout=max_hops * timeout + 10
         )
         hops = []
         for line in result.stdout.strip().split("\n")[1:]:
@@ -107,7 +110,45 @@ def trace_host(ip, timeout=2, max_hops=30):
         return ip, []
 
 
-def trace_subnets(subnets, workers=20, timeout=2, max_hops=30):
+def get_local_ips():
+    local = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            local.add(info[4][0])
+    except Exception:
+        pass
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        local.add(s.getsockname()[0])
+        s.close()
+    except Exception:
+        pass
+    local.discard("127.0.0.1")
+    return local
+
+
+def pick_source(target_ip, local_ips):
+    if not local_ips:
+        return None
+    tp = [int(x) for x in target_ip.split(".")]
+    best = None
+    best_match = -1
+    for lip in local_ips:
+        lp = [int(x) for x in lip.split(".")]
+        match = 0
+        for i in range(4):
+            if lp[i] == tp[i]:
+                match += 1
+            else:
+                break
+        if match > best_match:
+            best_match = match
+            best = lip
+    return best
+
+
+def trace_subnets(subnets, workers=20, timeout=2, max_hops=30, local_ips=None):
     targets = {}
     for subnet, ips in subnets.items():
         targets[subnet] = sorted(ips)[0]
@@ -115,11 +156,16 @@ def trace_subnets(subnets, workers=20, timeout=2, max_hops=30):
     all_routes = {}
     total = len(targets)
     done = 0
-    print(f"    Tracing {total} subnets ({workers} threads)...")
+    nic_count = len(local_ips) if local_ips else 0
+    if nic_count > 1:
+        print(f"    Tracing {total} subnets ({workers} threads, {nic_count} NICs)...")
+    else:
+        print(f"    Tracing {total} subnets ({workers} threads)...")
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {}
         for subnet, ip in targets.items():
-            futures[pool.submit(trace_host, ip, timeout, max_hops)] = subnet
+            src = pick_source(ip, local_ips) if local_ips else None
+            futures[pool.submit(trace_host, ip, timeout, max_hops, src)] = subnet
         for f in as_completed(futures):
             subnet = futures[f]
             ip, hops = f.result()
@@ -159,7 +205,7 @@ def color_for_subnet(subnet):
     return hsl_to_hex(hue, 70, 55)
 
 
-def build_html(hosts, hostnames, routes, host_sources, scanner_ip, output_path):
+def build_html(hosts, hostnames, routes, host_sources, scanner_ips, output_path):
     """Generate standalone HTML with sigma.js network map."""
     subnets = defaultdict(list)
     for ip in hosts:
@@ -264,27 +310,30 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ip, output_path):
             for ip in ips:
                 host_to_gw[ip] = gw
 
-    scanner_node = None
-    if scanner_ip:
-        hn = hostnames.get(scanner_ip, "")
-        label = f"{hn} ({scanner_ip})" if hn else scanner_ip
-        scanner_node = {
-            "id": scanner_ip,
-            "label": f"SCANNER: {label}",
-            "x": 0,
-            "y": 0,
-            "size": 18,
-            "color": "#44ff44",
-            "subnet": subnet_of(scanner_ip),
-            "hostname": hn,
-            "ports": "",
-            "port_count": 0,
-            "nodeType": "scanner",
-        }
+    scanner_nodes = []
+    if scanner_ips:
+        for si, sip in enumerate(sorted(scanner_ips)):
+            hn = hostnames.get(sip, "")
+            label = f"{hn} ({sip})" if hn else sip
+            angle = 2 * math.pi * si / max(len(scanner_ips), 1)
+            spread = 6 if len(scanner_ips) > 1 else 0
+            scanner_nodes.append({
+                "id": sip,
+                "label": f"SCANNER: {label}",
+                "x": spread * math.cos(angle),
+                "y": spread * math.sin(angle),
+                "size": 18,
+                "color": "#44ff44",
+                "subnet": subnet_of(sip),
+                "hostname": hn,
+                "ports": "",
+                "port_count": 0,
+                "nodeType": "scanner",
+            })
 
     def resolve_hop(hop):
-        if hop == scanner_ip:
-            return scanner_ip
+        if hop in scanner_ips:
+            return hop
         if hop in host_to_gw:
             return host_to_gw[hop]
         return hop
@@ -294,7 +343,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ip, output_path):
         for subnet, rdata in routes.items():
             hops = rdata["hops"]
             for hop in hops:
-                if hop not in hosts and hop != scanner_ip:
+                if hop not in hosts and hop not in scanner_ips:
                     router_set.add(hop)
             gw = subnet_gw_id.get(subnet)
             if not gw:
@@ -461,7 +510,7 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
 const GW_NODES = {json.dumps(gw_nodes, separators=(',', ':'))};
 const SUBNET_HOSTS = {json.dumps(subnet_hosts, separators=(',', ':'))};
 const ROUTERS = {json.dumps(router_nodes, separators=(',', ':'))};
-const SCANNER = {json.dumps(scanner_node, separators=(',', ':')) if scanner_node else 'null'};
+const SCANNERS = {json.dumps(scanner_nodes, separators=(',', ':'))};
 const ROUTE_EDGES = {json.dumps(route_edges, separators=(',', ':'))};
 
 const graph = new graphology.Graph({{multi: false, allowSelfLoops: false, type: "directed"}});
@@ -485,14 +534,16 @@ ROUTERS.forEach(n => {{
     }}
 }});
 
-if (SCANNER && !graph.hasNode(SCANNER.id)) {{
-    graph.addNode(SCANNER.id, {{
-        x: SCANNER.x, y: SCANNER.y, size: SCANNER.size, color: SCANNER.color,
-        label: SCANNER.label, hostname: SCANNER.hostname || "", subnet: SCANNER.subnet,
-        ports: "", port_count: 0, sources: "",
-        nodeType: "scanner", originalColor: SCANNER.color, originalSize: SCANNER.size
-    }});
-}}
+SCANNERS.forEach(sc => {{
+    if (!graph.hasNode(sc.id)) {{
+        graph.addNode(sc.id, {{
+            x: sc.x, y: sc.y, size: sc.size, color: sc.color,
+            label: sc.label, hostname: sc.hostname || "", subnet: sc.subnet,
+            ports: "", port_count: 0, sources: "",
+            nodeType: "scanner", originalColor: sc.color, originalSize: sc.size
+        }});
+    }}
+}});
 
 ROUTE_EDGES.forEach(e => {{
     if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
@@ -851,13 +902,17 @@ def main():
     else:
         print("[*] DNS skipped.")
 
+    local_ips = get_local_ips()
+    if local_ips:
+        print(f"[+] Detected local NICs: {', '.join(sorted(local_ips))}")
+
     routes = {}
     if args.traceroute:
         subs = defaultdict(list)
         for ip in hosts:
             subs[subnet_of(ip)].append(ip)
         print(f"[*] Running traceroute on {len(subs)} subnets...")
-        routes = trace_subnets(dict(subs), workers=args.trace_workers, max_hops=args.max_hops)
+        routes = trace_subnets(dict(subs), workers=args.trace_workers, max_hops=args.max_hops, local_ips=local_ips)
         print(f"[+] Traced {len(routes)} routes.")
         if not args.no_dns:
             router_ips = set()
@@ -870,29 +925,18 @@ def main():
                 rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout)
                 hostnames.update(rhn)
 
-    scanner_ip = args.scanner
-    if not scanner_ip:
-        try:
-            local_ips = set()
-            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-                local_ips.add(info[4][0])
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            try:
-                s.connect(("8.8.8.8", 80))
-                local_ips.add(s.getsockname()[0])
-            finally:
-                s.close()
-            for lip in local_ips:
-                if lip in hosts or (routes and any(lip in rd["hops"] for rd in routes.values())):
-                    scanner_ip = lip
-                    break
-            if scanner_ip:
-                print(f"[+] Auto-detected scanner: {scanner_ip}")
-        except Exception:
-            pass
+    scanner_ips = set()
+    if args.scanner:
+        scanner_ips.add(args.scanner)
+    else:
+        for lip in local_ips:
+            if lip in hosts or (routes and any(lip in rd["hops"] for rd in routes.values())):
+                scanner_ips.add(lip)
+        if scanner_ips:
+            print(f"[+] Scanner NICs in scan/routes: {', '.join(sorted(scanner_ips))}")
 
     print("[*] Building map...")
-    build_html(hosts, hostnames, routes, dict(host_sources), scanner_ip, args.outfile)
+    build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, args.outfile)
 
 
 if __name__ == "__main__":
