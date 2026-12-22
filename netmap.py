@@ -128,24 +128,26 @@ def get_local_ips():
     return local
 
 
+_route_cache = {}
+
 def pick_source(target_ip, local_ips):
     if not local_ips:
         return None
-    tp = [int(x) for x in target_ip.split(".")]
-    best = None
-    best_match = -1
-    for lip in local_ips:
-        lp = [int(x) for x in lip.split(".")]
-        match = 0
-        for i in range(4):
-            if lp[i] == tp[i]:
-                match += 1
-            else:
-                break
-        if match > best_match:
-            best_match = match
-            best = lip
-    return best
+    if target_ip in _route_cache:
+        return _route_cache[target_ip]
+    try:
+        result = subprocess.run(
+            ["ip", "route", "get", target_ip],
+            capture_output=True, text=True, timeout=5
+        )
+        m = re.search(r"src\s+(\d+\.\d+\.\d+\.\d+)", result.stdout)
+        if m and m.group(1) in local_ips:
+            _route_cache[target_ip] = m.group(1)
+            return m.group(1)
+    except Exception:
+        pass
+    _route_cache[target_ip] = None
+    return None
 
 
 def trace_subnets(subnets, workers=20, timeout=2, max_hops=30, local_ips=None):
