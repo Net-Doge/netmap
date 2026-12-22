@@ -456,50 +456,46 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, output_path)
                 if resolved[i] != resolved[i+1]:
                     route_edges.append({"source": resolved[i], "target": resolved[i+1]})
 
-    router_avg_pos = {}
-    router_depth = {}
+    router_positions = {}
     if routes:
         for subnet, rdata in routes.items():
             hops = rdata["hops"]
-            gx, gy = gw_positions.get(subnet, (0, 0))
-            for di, hop in enumerate(hops):
-                if hop in router_set:
-                    depth = (di + 1) / max(len(hops), 1)
-                    if hop not in router_avg_pos:
-                        router_avg_pos[hop] = []
-                        router_depth[hop] = []
-                    router_avg_pos[hop].append((gx, gy))
-                    router_depth[hop].append(depth)
+            gw_pos = gw_positions.get(subnet, (0, 0))
+            route_hops = [h for h in hops if h in router_set]
+            total = len(route_hops)
+            for di, hop in enumerate(route_hops):
+                t = (di + 1) / (total + 1)
+                px = gw_pos[0] * t
+                py = gw_pos[1] * t
+                if hop not in router_positions:
+                    router_positions[hop] = []
+                router_positions[hop].append((px, py))
+
+    for rip in router_positions:
+        positions = router_positions[rip]
+        avg_x = sum(p[0] for p in positions) / len(positions)
+        avg_y = sum(p[1] for p in positions) / len(positions)
+        router_positions[rip] = (avg_x, avg_y)
+
+    placed = set(router_positions.keys())
+    unplaced = router_set - placed
+    for ri, rip in enumerate(sorted(unplaced)):
+        angle = 2 * math.pi * ri / max(len(unplaced), 1)
+        r = outer_radius * 0.3
+        router_positions[rip] = (r * math.cos(angle), r * math.sin(angle))
 
     router_nodes = []
-    inner_radius = outer_radius * 0.4
     for ri, rip in enumerate(sorted(router_set)):
         hn = hostnames.get(rip, "")
         label = f"{hn} ({rip})" if hn else rip
-        if rip in router_avg_pos and router_avg_pos[rip]:
-            positions = router_avg_pos[rip]
-            avg_x = sum(p[0] for p in positions) / len(positions)
-            avg_y = sum(p[1] for p in positions) / len(positions)
-            avg_depth = sum(router_depth[rip]) / len(router_depth[rip])
-            dist = math.sqrt(avg_x**2 + avg_y**2)
-            if dist > 0:
-                rx = avg_x / dist * inner_radius * avg_depth
-                ry = avg_y / dist * inner_radius * avg_depth
-            else:
-                angle = 2 * math.pi * ri / max(len(router_set), 1)
-                rx = inner_radius * avg_depth * math.cos(angle)
-                ry = inner_radius * avg_depth * math.sin(angle)
-        else:
-            angle = 2 * math.pi * ri / max(len(router_set), 1)
-            rx = inner_radius * 0.5 * math.cos(angle)
-            ry = inner_radius * 0.5 * math.sin(angle)
+        rx, ry = router_positions.get(rip, (0, 0))
         router_nodes.append({
             "id": rip,
             "label": label,
             "x": rx,
             "y": ry,
-            "size": 8,
-            "color": "#ff6644",
+            "size": 12,
+            "color": "#ff8844",
             "subnet": subnet_of(rip),
             "hostname": hn,
             "ports": "",
@@ -648,7 +644,7 @@ SCANNERS.forEach(sc => {{
 
 ROUTE_EDGES.forEach(e => {{
     if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
-        try {{ graph.addEdge(e.source, e.target, {{color: "#553322", size: 1.5}}); }} catch(ex) {{}}
+        try {{ graph.addEdge(e.source, e.target, {{color: "#cc6633", size: 2.5}}); }} catch(ex) {{}}
     }}
 }});
 
@@ -768,7 +764,7 @@ let dragChildOffsets = [];
 
 renderer.on("downNode", ({{ node }}) => {{
     const attrs = graph.getNodeAttributes(node);
-    if (attrs.nodeType !== "gateway") return;
+    if (attrs.nodeType === "host") return;
     dragNode = node;
     isDragging = false;
     dragGwStartX = attrs.x;
@@ -776,7 +772,7 @@ renderer.on("downNode", ({{ node }}) => {{
     dragMouseStartX = null;
     dragMouseStartY = null;
     dragChildOffsets = [];
-    if (expanded.has(attrs.subnet)) {{
+    if (attrs.nodeType === "gateway" && expanded.has(attrs.subnet)) {{
         const hosts = SUBNET_HOSTS[attrs.subnet] || [];
         hosts.forEach(h => {{
             if (graph.hasNode(h.id)) {{
