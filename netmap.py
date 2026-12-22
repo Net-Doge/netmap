@@ -380,7 +380,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, output_path)
         })
 
         host_list = []
-        spacing = max(6, min(12, 3 + len(ips) // 20))
+        spacing = max(10, min(18, 6 + len(ips) // 15))
         for i, ip in enumerate(ips):
             ports = hosts[ip]
             port_str = ", ".join(f"{p}/{pr}" for p, pr in sorted(ports))
