@@ -308,6 +308,19 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
 #tooltip .tt-ip {{ color: #9a9aff; font-weight: bold; }}
 #tooltip .tt-hn {{ color: #6adf6a; }}
 #tooltip .tt-ports {{ color: #aaa; font-size: 11px; }}
+.ctrl-btn {{
+    background: #1e1e2e; border: 1px solid #3a3a4a; border-radius: 4px;
+    color: #aaa; font-size: 11px; padding: 4px 10px; cursor: pointer;
+    font-family: inherit; transition: all 0.15s;
+}}
+.ctrl-btn:hover {{ background: #2a2a3e; color: #ddd; border-color: #5a5aff; }}
+.leg-item .leg-toggle {{
+    margin-left: auto; font-size: 10px; color: #666; cursor: pointer;
+    padding: 1px 6px; border-radius: 3px; border: 1px solid #333;
+    background: none; font-family: inherit;
+}}
+.leg-item .leg-toggle:hover {{ color: #aaa; border-color: #555; }}
+.leg-item .leg-toggle.active {{ color: #7a7aff; border-color: #5a5aff; }}
 </style>
 </head>
 <body>
@@ -327,6 +340,10 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         <div id="info-hostname" style="color:#8a8aff;font-size:12px;margin-bottom:4px"></div>
         <div class="subnet-tag" id="info-subnet"></div>
         <div class="ports" id="info-ports" style="margin-top:8px"></div>
+    </div>
+    <div id="controls" style="margin-top:8px;display:flex;gap:6px">
+        <button id="btn-expand-all" class="ctrl-btn">Expand All</button>
+        <button id="btn-collapse-all" class="ctrl-btn">Collapse All</button>
     </div>
     <div id="legend"></div>
 </div>
@@ -421,7 +438,9 @@ let dragNode = null;
 let dragStartX = 0, dragStartY = 0;
 let isDragging = false;
 
-const renderer = new Sigma(graph, document.getElementById("container"), {{
+const sigmaContainer = document.getElementById("container");
+
+const renderer = new Sigma(graph, sigmaContainer, {{
     renderLabels: true,
     labelRenderedSizeThreshold: 6,
     labelColor: {{ color: "#dddddd" }},
@@ -432,24 +451,27 @@ const renderer = new Sigma(graph, document.getElementById("container"), {{
     defaultEdgeColor: "#444466",
     defaultEdgeType: "arrow",
     enableEdgeEvents: false,
+    doubleClickZoomingDuration: 0,
 }});
 
-// Double-click to expand/collapse
-let lastClickTime = 0;
-let lastClickNode = null;
-renderer.on("clickNode", ({{ node, event }}) => {{
-    const now = Date.now();
-    if (lastClickNode === node && now - lastClickTime < 400) {{
-        const attrs = graph.getNodeAttributes(node);
-        if (attrs.nodeType === "gateway") {{
-            toggleSubnet(attrs.subnet);
-        }}
-        lastClickNode = null;
-        return;
-    }}
-    lastClickTime = now;
-    lastClickNode = node;
+// Disable sigma double-click zoom
+renderer.getMouseCaptor().on("doubleClick", (e) => {{
+    e.preventSigmaDefault();
+}});
 
+// Double-click on gateway = expand/collapse
+sigmaContainer.addEventListener("dblclick", (e) => {{
+    const nodeAtPos = renderer.getNodeAtPosition({{x: e.offsetX, y: e.offsetY}});
+    if (!nodeAtPos) return;
+    const attrs = graph.getNodeAttributes(nodeAtPos);
+    if (attrs.nodeType === "gateway") {{
+        toggleSubnet(attrs.subnet);
+        updateLegendStates();
+    }}
+}});
+
+// Single click = info panel
+renderer.on("clickNode", ({{ node }}) => {{
     if (isDragging) return;
     const attrs = graph.getNodeAttributes(node);
     infoIp.textContent = node.startsWith("gw:") ? node.replace("gw:", "") : node;
@@ -572,13 +594,63 @@ searchInput.addEventListener("input", () => {{
 // Legend
 const subnetsMeta = {json.dumps({s: {"color": c, "count": len(subnets[s])} for s, c in subnet_colors.items()}, separators=(',', ':'))};
 const legend = document.getElementById("legend");
+const legItems = {{}};
+
+function updateLegendStates() {{
+    Object.entries(legItems).forEach(([s, btn]) => {{
+        if (expanded.has(s)) {{
+            btn.textContent = "−";
+            btn.classList.add("active");
+        }} else {{
+            btn.textContent = "+";
+            btn.classList.remove("active");
+        }}
+    }});
+}}
+
 Object.entries(subnetsMeta).sort((a,b) => b[1].count - a[1].count).forEach(([s, v]) => {{
     const d = document.createElement("div");
     d.className = "leg-item";
-    d.innerHTML = `<div class="leg-dot" style="background:${{v.color}}"></div>${{s}} (${{v.count}})`;
-    d.onclick = () => {{ toggleSubnet(s); }};
+
+    const dot = document.createElement("div");
+    dot.className = "leg-dot";
+    dot.style.background = v.color;
+
+    const label = document.createElement("span");
+    label.textContent = `${{s}} (${{v.count}})`;
+    label.style.cursor = "pointer";
+    label.onclick = () => {{
+        searchInput.value = s.replace("/24","");
+        searchInput.dispatchEvent(new Event("input"));
+    }};
+
+    const toggle = document.createElement("button");
+    toggle.className = "leg-toggle";
+    toggle.textContent = "+";
+    toggle.onclick = (e) => {{
+        e.stopPropagation();
+        toggleSubnet(s);
+        updateLegendStates();
+    }};
+    legItems[s] = toggle;
+
+    d.appendChild(dot);
+    d.appendChild(label);
+    d.appendChild(toggle);
     legend.appendChild(d);
 }});
+
+document.getElementById("btn-expand-all").onclick = () => {{
+    Object.keys(subnetsMeta).forEach(s => {{
+        if (!expanded.has(s)) expandSubnet(s);
+    }});
+    updateLegendStates();
+}};
+
+document.getElementById("btn-collapse-all").onclick = () => {{
+    [...expanded].forEach(s => collapseSubnet(s));
+    updateLegendStates();
+}};
 </script>
 </body>
 </html>"""
