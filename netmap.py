@@ -517,8 +517,8 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, output_path)
         label = f"{hn} ({rip})" if hn else rip
         rx, ry = router_positions.get(rip, (0, 0))
         depth = router_depth.get(rip, 0)
-        rcolor = "#44ddff" if depth == 1 else "#ff8844"
-        rsize = 14 if depth == 1 else 12
+        rcolor = "#44ddff" if depth == 1 else "#555566"
+        rsize = 14 if depth == 1 else 8
         router_nodes.append({
             "id": rip,
             "label": label,
@@ -680,7 +680,7 @@ SCANNERS.forEach(sc => {{
 
 ROUTE_EDGES.forEach(e => {{
     if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
-        try {{ graph.addEdge(e.source, e.target, {{color: "#cc6633", size: 2.5}}); }} catch(ex) {{}}
+        try {{ graph.addEdge(e.source, e.target, {{color: "#555566", size: 1.5}}); }} catch(ex) {{}}
     }}
 }});
 
@@ -872,7 +872,7 @@ renderer.on("enterNode", ({{ node }}) => {{
     const hn = attrs.hostname ? `<div class="tt-hn">${{attrs.hostname}}</div>` : "";
     const ports = attrs.ports ? `<div class="tt-ports">${{attrs.ports}}</div>` : "";
     const src = attrs.sources ? `<div style="color:#888;font-size:10px;margin-top:2px">src: ${{attrs.sources}}</div>` : "";
-    const ntype = attrs.nodeType === "scanner" ? `<div style="color:#44ff44;font-size:11px">[SCANNER]</div>` : attrs.nodeType === "router" && attrs.originalColor === "#44ddff" ? `<div style="color:#44ddff;font-size:11px">[DEFAULT GATEWAY]</div>` : attrs.nodeType === "router" ? `<div style="color:#ff8844;font-size:11px">[ROUTER]</div>` : attrs.nodeType === "gateway" ? `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>` : "";
+    const ntype = attrs.nodeType === "scanner" ? `<div style="color:#44ff44;font-size:11px">[SCANNER]</div>` : attrs.nodeType === "router" && attrs.originalColor === "#44ddff" ? `<div style="color:#44ddff;font-size:11px">[DEFAULT GATEWAY]</div>` : attrs.nodeType === "router" ? `<div style="color:#888;font-size:11px">[ROUTER]</div>` : attrs.nodeType === "gateway" ? `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>` : "";
     tooltip.innerHTML = `<div class="tt-ip">${{node.startsWith("gw:") ? node.replace("gw:","") : node}}</div>${{ntype}}${{hn}}${{ports}}${{src}}`;
     tooltip.style.display = "block";
     containerEl.style.cursor = "pointer";
