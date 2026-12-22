@@ -511,19 +511,18 @@ renderer.on("clickNode", ({{ node }}) => {{
 
 // Drag gateway = move group
 let dragGwStartX = 0, dragGwStartY = 0;
-let dragMouseStartX = 0, dragMouseStartY = 0;
+let dragMouseStartX = null, dragMouseStartY = null;
 let dragChildOffsets = [];
 
-renderer.on("downNode", ({{ node, event }}) => {{
+renderer.on("downNode", ({{ node }}) => {{
     const attrs = graph.getNodeAttributes(node);
     if (attrs.nodeType !== "gateway") return;
     dragNode = node;
     isDragging = false;
     dragGwStartX = attrs.x;
     dragGwStartY = attrs.y;
-    const mouseGraph = renderer.viewportToGraph(event);
-    dragMouseStartX = mouseGraph.x;
-    dragMouseStartY = mouseGraph.y;
+    dragMouseStartX = null;
+    dragMouseStartY = null;
     dragChildOffsets = [];
     if (expanded.has(attrs.subnet)) {{
         const hosts = SUBNET_HOSTS[attrs.subnet] || [];
@@ -543,12 +542,19 @@ renderer.getMouseCaptor().on("mousemovebody", (e) => {{
         tooltip.style.top = (e.original.clientY + 15) + "px";
     }}
     if (!dragNode) return;
-    isDragging = true;
     e.preventSigmaDefault();
     e.original.preventDefault();
     e.original.stopPropagation();
 
     const mouseGraph = renderer.viewportToGraph(e);
+
+    if (dragMouseStartX === null) {{
+        dragMouseStartX = mouseGraph.x;
+        dragMouseStartY = mouseGraph.y;
+        return;
+    }}
+
+    isDragging = true;
     const dx = mouseGraph.x - dragMouseStartX;
     const dy = mouseGraph.y - dragMouseStartY;
     const newX = dragGwStartX + dx;
@@ -567,6 +573,8 @@ renderer.getMouseCaptor().on("mouseup", () => {{
     if (dragNode) {{
         dragNode = null;
         dragChildOffsets = [];
+        dragMouseStartX = null;
+        dragMouseStartY = null;
         renderer.getCamera().enable();
         setTimeout(() => {{ isDragging = false; }}, 100);
     }}
