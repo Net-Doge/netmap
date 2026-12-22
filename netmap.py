@@ -17,8 +17,9 @@ from datetime import datetime
 
 
 def parse_masscan_json(path):
-    """Parse masscan JSON output. Returns dict of ip -> list of (port, proto)."""
+    """Parse masscan JSON output. Returns dict of ip -> list of (port, proto), and ip -> timestamp."""
     hosts = defaultdict(list)
+    timestamps = {}
     with open(path) as f:
         raw = f.read().rstrip().rstrip(",")
         if not raw.endswith("]"):
@@ -26,14 +27,20 @@ def parse_masscan_json(path):
         data = json.loads(raw)
     for entry in data:
         ip = entry.get("ip", "")
+        ts = entry.get("timestamp", "")
+        if ts and ip:
+            ts_int = int(ts) if isinstance(ts, (int, float)) else int(ts)
+            if ip not in timestamps or ts_int > timestamps[ip]:
+                timestamps[ip] = ts_int
         for p in entry.get("ports", []):
             hosts[ip].append((p.get("port", 0), p.get("proto", "tcp")))
-    return dict(hosts)
+    return dict(hosts), timestamps
 
 
 def parse_masscan_xml(path):
     """Parse masscan XML (nmap-compatible) output."""
     hosts = defaultdict(list)
+    timestamps = {}
     tree = ET.parse(path)
     root = tree.getroot()
     for host in root.iter("host"):
@@ -43,6 +50,11 @@ def parse_masscan_xml(path):
         if addr_el is None:
             continue
         ip = addr_el.get("addr", "")
+        endtime = host.get("endtime", "")
+        if endtime and ip:
+            ts_int = int(endtime)
+            if ip not in timestamps or ts_int > timestamps[ip]:
+                timestamps[ip] = ts_int
         for port in host.iter("port"):
             portid = int(port.get("portid", 0))
             proto = port.get("protocol", "tcp")
@@ -50,11 +62,11 @@ def parse_masscan_xml(path):
             if state is not None and state.get("state") != "open":
                 continue
             hosts[ip].append((portid, proto))
-    return dict(hosts)
+    return dict(hosts), timestamps
 
 
 def parse_masscan(path):
-    """Auto-detect format and parse."""
+    """Auto-detect format and parse. Returns (hosts_dict, timestamps_dict)."""
     with open(path) as f:
         head = f.read(512).strip()
     if head.startswith("[") or head.startswith("{"):
@@ -307,7 +319,7 @@ def color_for_subnet(subnet):
     return hsl_to_hex(hue, 70, 55)
 
 
-def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts, scan_times, output_path):
+def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts, scan_times, host_timestamps, output_path):
     """Generate standalone HTML with sigma.js network map."""
     subnets = defaultdict(list)
     for ip in hosts:
@@ -411,6 +423,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
                 "port_count": len(ports),
                 "sources": ", ".join(src_times),
                 "stale": stale,
+                "lastSeen": datetime.fromtimestamp(host_timestamps[ip]).strftime('%Y-%m-%d %H:%M:%S') if ip in host_timestamps else "",
                 "nodeType": "host",
             })
         subnet_hosts[subnet] = host_list
@@ -731,6 +744,7 @@ function expandSubnet(subnet) {{
                 size: h.size, color: nodeColor,
                 label: h.label, hostname: h.hostname || "", subnet: h.subnet,
                 ports: h.ports, port_count: h.port_count, sources: h.sources || "",
+                lastSeen: h.lastSeen || "",
                 nodeType: "host", originalColor: nodeColor, originalSize: h.size,
                 stale: isStale, borderColor: isStale ? "#ff3333" : null
             }});
@@ -958,9 +972,10 @@ renderer.on("enterNode", ({{ node }}) => {{
     const hn = attrs.hostname ? `<div class="tt-hn">${{attrs.hostname}}</div>` : "";
     const ports = attrs.ports ? `<div class="tt-ports">${{attrs.ports}}</div>` : "";
     const src = attrs.sources ? `<div style="color:#888;font-size:10px;margin-top:2px">src: ${{attrs.sources}}</div>` : "";
+    const lastSeen = attrs.lastSeen ? `<div style="color:#aaa;font-size:10px">last seen: ${{attrs.lastSeen}}</div>` : "";
     const staleTag = attrs.stale ? `<div style="color:#ff3333;font-size:11px;font-weight:bold">[STALE — not in latest scan]</div>` : "";
     const ntype = attrs.nodeType === "scanner" ? `<div style="color:#44ff44;font-size:11px">[SCANNER]</div>` : attrs.nodeType === "router" && attrs.originalColor === "#44ddff" ? `<div style="color:#44ddff;font-size:11px">[DEFAULT GATEWAY]</div>` : attrs.nodeType === "router" ? `<div style="color:#888;font-size:11px">[ROUTER]</div>` : attrs.nodeType === "gateway" ? `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>` : "";
-    tooltip.innerHTML = `<div class="tt-ip">${{node.startsWith("gw:") ? node.replace("gw:","") : node}}</div>${{ntype}}${{staleTag}}${{hn}}${{ports}}${{src}}`;
+    tooltip.innerHTML = `<div class="tt-ip">${{node.startsWith("gw:") ? node.replace("gw:","") : node}}</div>${{ntype}}${{staleTag}}${{hn}}${{lastSeen}}${{ports}}${{src}}`;
     tooltip.style.display = "block";
     containerEl.style.cursor = "pointer";
 }});
@@ -1225,6 +1240,7 @@ def main():
 
     hosts = {}
     host_sources = defaultdict(set)
+    host_timestamps = {}
     scan_times = {}
     latest_time = 0
     latest_hosts = set()
@@ -1233,16 +1249,25 @@ def main():
             sys.exit(f"File not found: {infile}")
         tag = os.path.basename(infile)
         mtime = os.path.getmtime(infile)
-        scan_times[tag] = mtime
-        if mtime >= latest_time:
-            latest_time = mtime
         print(f"[*] Parsing {infile}...")
-        parsed = parse_masscan(infile)
+        parsed, file_timestamps = parse_masscan(infile)
+        if file_timestamps:
+            file_time = max(file_timestamps.values())
+            scan_times[tag] = file_time
+            print(f"    Using scan timestamp: {datetime.fromtimestamp(file_time).strftime('%Y-%m-%d %H:%M:%S')}")
+        else:
+            scan_times[tag] = mtime
+            print(f"    No timestamp in data, using file mtime: {datetime.fromtimestamp(mtime).strftime('%Y-%m-%d %H:%M:%S')}")
+        if scan_times[tag] >= latest_time:
+            latest_time = scan_times[tag]
         for ip, ports in parsed.items():
             existing = set(hosts.get(ip, []))
             existing.update(ports)
             hosts[ip] = list(existing)
             host_sources[ip].add(tag)
+            ts = file_timestamps.get(ip, scan_times[tag])
+            if ip not in host_timestamps or ts > host_timestamps[ip]:
+                host_timestamps[ip] = ts
         print(f"    {len(parsed)} hosts from this file.")
     latest_tags = {t for t, mt in scan_times.items() if mt == latest_time}
     for ip, tags in host_sources.items():
@@ -1299,7 +1324,7 @@ def main():
             print(f"[+] Scanner NICs in scan/routes: {', '.join(sorted(scanner_ips))}")
 
     print("[*] Building map...")
-    build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, args.outfile)
+    build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, host_timestamps, args.outfile)
 
 
 if __name__ == "__main__":
