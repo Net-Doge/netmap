@@ -64,7 +64,71 @@ def parse_masscan(path):
         sys.exit(f"Unknown format. Expected JSON or XML. Got: {head[:80]}")
 
 
-def resolve_ip(ip):
+def get_nic_dns():
+    """Map local IP -> DNS server(s) using resolvectl or /etc/resolv.conf."""
+    ip_to_iface = {}
+    iface_dns = {}
+    try:
+        result = subprocess.run(["ip", "-4", "addr", "show"], capture_output=True, text=True, timeout=5)
+        current_iface = None
+        for line in result.stdout.split("\n"):
+            m = re.match(r"\d+:\s+(\S+):", line)
+            if m:
+                current_iface = m.group(1)
+            m = re.search(r"inet\s+(\d+\.\d+\.\d+\.\d+)", line)
+            if m and current_iface:
+                ip_to_iface[m.group(1)] = current_iface
+    except Exception:
+        pass
+
+    try:
+        result = subprocess.run(["resolvectl", "status"], capture_output=True, text=True, timeout=5)
+        current_link = None
+        for line in result.stdout.split("\n"):
+            m = re.match(r"Link\s+\d+\s+\((\S+)\)", line)
+            if m:
+                current_link = m.group(1)
+            m = re.search(r"DNS Servers?:\s+(.+)", line)
+            if m and current_link:
+                servers = [s.strip() for s in m.group(1).split() if re.match(r"\d+\.\d+\.\d+\.\d+", s.strip())]
+                if servers:
+                    iface_dns[current_link] = servers
+    except Exception:
+        pass
+
+    if not iface_dns:
+        try:
+            fallback = []
+            with open("/etc/resolv.conf") as f:
+                for line in f:
+                    m = re.match(r"nameserver\s+(\d+\.\d+\.\d+\.\d+)", line.strip())
+                    if m:
+                        fallback.append(m.group(1))
+            if fallback:
+                for iface in set(ip_to_iface.values()):
+                    iface_dns[iface] = fallback
+        except Exception:
+            pass
+
+    nic_dns = {}
+    for lip, iface in ip_to_iface.items():
+        if iface in iface_dns:
+            nic_dns[lip] = iface_dns[iface]
+    return nic_dns
+
+
+def resolve_ip(ip, dns_server=None, timeout=2):
+    if dns_server:
+        try:
+            result = subprocess.run(
+                ["dig", "-x", ip, f"@{dns_server}", "+short", "+time=" + str(timeout), "+tries=1"],
+                capture_output=True, text=True, timeout=timeout + 2
+            )
+            name = result.stdout.strip().rstrip(".")
+            if name and not re.match(r"^;", name) and "NXDOMAIN" not in name:
+                return ip, name
+        except Exception:
+            pass
     try:
         hostname = socket.gethostbyaddr(ip)[0]
         return ip, hostname
@@ -72,20 +136,27 @@ def resolve_ip(ip):
         return ip, ""
 
 
-def resolve_all(ips, workers=100, timeout=2):
-    socket.setdefaulttimeout(timeout)
+def resolve_all(ips, workers=100, timeout=2, local_ips=None, nic_dns=None):
     hostnames = {}
     total = len(ips)
     done = 0
+
+    def _resolve(ip):
+        dns = None
+        if nic_dns and local_ips:
+            src = pick_source(ip, local_ips)
+            if src and src in nic_dns:
+                dns = nic_dns[src][0]
+        return resolve_ip(ip, dns_server=dns, timeout=timeout)
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(resolve_ip, ip): ip for ip in ips}
+        futures = {pool.submit(_resolve, ip): ip for ip in ips}
         for f in as_completed(futures):
             ip, hostname = f.result()
             hostnames[ip] = hostname
             done += 1
             if done % 500 == 0 or done == total:
                 print(f"    [{done}/{total}] resolved...")
-    socket.setdefaulttimeout(None)
     return hostnames
 
 
@@ -899,18 +970,25 @@ def main():
         sys.exit("No hosts found in scan data.")
     print(f"[*] {len(hosts)} unique hosts total.")
 
+    local_ips = get_local_ips()
+    if local_ips:
+        print(f"[+] Detected local NICs: {', '.join(sorted(local_ips))}")
+
+    nic_dns = {}
+    if not args.no_dns:
+        nic_dns = get_nic_dns()
+        if nic_dns:
+            for lip, servers in sorted(nic_dns.items()):
+                print(f"    NIC {lip} -> DNS {', '.join(servers)}")
+
     hostnames = {}
     if not args.no_dns:
         print(f"[*] Resolving hostnames ({args.dns_workers} threads, {args.dns_timeout}s timeout)...")
-        hostnames = resolve_all(list(hosts.keys()), workers=args.dns_workers, timeout=args.dns_timeout)
+        hostnames = resolve_all(list(hosts.keys()), workers=args.dns_workers, timeout=args.dns_timeout, local_ips=local_ips, nic_dns=nic_dns)
         resolved = sum(1 for v in hostnames.values() if v)
         print(f"[+] Resolved {resolved}/{len(hosts)} hostnames.")
     else:
         print("[*] DNS skipped.")
-
-    local_ips = get_local_ips()
-    if local_ips:
-        print(f"[+] Detected local NICs: {', '.join(sorted(local_ips))}")
 
     routes = {}
     if args.traceroute:
@@ -928,7 +1006,7 @@ def main():
                         router_ips.add(h)
             if router_ips:
                 print(f"[*] Resolving {len(router_ips)} router hostnames...")
-                rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout)
+                rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout, local_ips=local_ips, nic_dns=nic_dns)
                 hostnames.update(rhn)
 
     scanner_ips = set()
