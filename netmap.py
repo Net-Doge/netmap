@@ -172,15 +172,41 @@ def build_html(hosts, hostnames, routes, host_sources, output_path):
     edges = []
     subnet_gw_id = {}
 
+    supernets = defaultdict(list)
+    for subnet in subnet_list:
+        parts = subnet.replace("/24", "").split(".")
+        supernet = f"{parts[0]}.{parts[1]}.0.0/16"
+        supernets[supernet].append(subnet)
+
+    num_groups = len(supernets)
+    outer_radius = max(80, num_groups * 20)
+
+    gw_positions = {}
+    gi = 0
+    for supernet in sorted(supernets.keys()):
+        subs = supernets[supernet]
+        group_angle = 2 * math.pi * gi / max(num_groups, 1)
+        gcx = outer_radius * math.cos(group_angle)
+        gcy = outer_radius * math.sin(group_angle)
+        if len(subs) == 1:
+            gw_positions[subs[0]] = (gcx, gcy)
+        else:
+            cluster_radius = max(12, len(subs) * 6)
+            for si, subnet in enumerate(sorted(subs)):
+                sub_angle = 2 * math.pi * si / len(subs) + group_angle
+                sx = gcx + cluster_radius * math.cos(sub_angle)
+                sy = gcy + cluster_radius * math.sin(sub_angle)
+                gw_positions[subnet] = (sx, sy)
+        gi += 1
+
     gw_nodes = []
     subnet_hosts = {}
-    for si, subnet in enumerate(subnet_list):
+    for subnet in subnet_list:
         ips = sorted(subnets[subnet], key=lambda ip: [int(x) for x in ip.split(".")])
         cols = max(1, int(math.sqrt(len(ips))))
         gw_id = f"gw:{subnet}"
         subnet_gw_id[subnet] = gw_id
-        gx = (si % 10) * 45
-        gy = (si // 10) * 45
+        gx, gy = gw_positions.get(subnet, (0, 0))
         host_count = len(ips)
         gw_nodes.append({
             "id": gw_id,
@@ -252,12 +278,43 @@ def build_html(hosts, hostnames, routes, host_sources, output_path):
                 if resolved[i] != resolved[i+1]:
                     route_edges.append({"source": resolved[i], "target": resolved[i+1]})
 
+    router_avg_pos = {}
+    router_depth = {}
+    if routes:
+        for subnet, rdata in routes.items():
+            hops = rdata["hops"]
+            gx, gy = gw_positions.get(subnet, (0, 0))
+            for di, hop in enumerate(hops):
+                if hop in router_set:
+                    depth = (di + 1) / max(len(hops), 1)
+                    if hop not in router_avg_pos:
+                        router_avg_pos[hop] = []
+                        router_depth[hop] = []
+                    router_avg_pos[hop].append((gx, gy))
+                    router_depth[hop].append(depth)
+
     router_nodes = []
+    inner_radius = outer_radius * 0.4
     for ri, rip in enumerate(sorted(router_set)):
         hn = hostnames.get(rip, "")
         label = f"{hn} ({rip})" if hn else rip
-        rx = -50 - (ri % 6) * 8
-        ry = (ri // 6) * 8
+        if rip in router_avg_pos and router_avg_pos[rip]:
+            positions = router_avg_pos[rip]
+            avg_x = sum(p[0] for p in positions) / len(positions)
+            avg_y = sum(p[1] for p in positions) / len(positions)
+            avg_depth = sum(router_depth[rip]) / len(router_depth[rip])
+            dist = math.sqrt(avg_x**2 + avg_y**2)
+            if dist > 0:
+                rx = avg_x / dist * inner_radius * avg_depth
+                ry = avg_y / dist * inner_radius * avg_depth
+            else:
+                angle = 2 * math.pi * ri / max(len(router_set), 1)
+                rx = inner_radius * avg_depth * math.cos(angle)
+                ry = inner_radius * avg_depth * math.sin(angle)
+        else:
+            angle = 2 * math.pi * ri / max(len(router_set), 1)
+            rx = inner_radius * 0.5 * math.cos(angle)
+            ry = inner_radius * 0.5 * math.sin(angle)
         router_nodes.append({
             "id": rip,
             "label": label,
