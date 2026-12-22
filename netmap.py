@@ -172,11 +172,20 @@ def build_html(hosts, hostnames, routes, host_sources, output_path):
     edges = []
     subnet_gw_id = {}
 
+    def subnet_to_int(s):
+        parts = s.replace("/24", "").split(".")
+        return (int(parts[0]) << 24) | (int(parts[1]) << 16) | (int(parts[2]) << 8)
+
+    sorted_subs = sorted(subnet_list, key=subnet_to_int)
     supernets = defaultdict(list)
-    for subnet in subnet_list:
-        parts = subnet.replace("/24", "").split(".")
-        supernet = f"{parts[0]}.{parts[1]}.0.0/16"
-        supernets[supernet].append(subnet)
+    group_id = 0
+    prev_val = None
+    for subnet in sorted_subs:
+        val = subnet_to_int(subnet)
+        if prev_val is not None and val - prev_val > 256:
+            group_id += 1
+        supernets[group_id].append(subnet)
+        prev_val = val
 
     num_groups = len(supernets)
     outer_radius = max(80, num_groups * 20)
