@@ -31,11 +31,14 @@ No pip install needed.
 # Basic — masscan JSON
 python3 netmap.py scan.json
 
-# Specify output file
-python3 netmap.py scan.json map.html
+# Multiple scan files (ports merge per IP)
+python3 netmap.py scan1.json scan2.xml scan3.json
 
-# From masscan XML
-python3 netmap.py scan.xml map.html
+# Specify output file
+python3 netmap.py scan.json -o map.html
+
+# Mix formats
+python3 netmap.py masscan_output.json nmap_output.xml -o combined.html
 
 # Skip DNS (fastest)
 python3 netmap.py scan.json --no-dns

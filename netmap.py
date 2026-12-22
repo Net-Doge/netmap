@@ -705,8 +705,8 @@ document.getElementById("btn-collapse-all").onclick = () => {{
 
 def main():
     parser = argparse.ArgumentParser(description="masscan/nmap → interactive network map")
-    parser.add_argument("infile", help="masscan JSON or XML output file")
-    parser.add_argument("outfile", nargs="?", default="netmap.html", help="output HTML (default: netmap.html)")
+    parser.add_argument("infile", nargs="+", help="masscan/nmap JSON or XML output file(s)")
+    parser.add_argument("-o", "--outfile", default="netmap.html", help="output HTML (default: netmap.html)")
     parser.add_argument("--no-dns", action="store_true", help="skip reverse DNS resolution")
     parser.add_argument("--dns-workers", type=int, default=100, help="concurrent DNS threads (default: 100)")
     parser.add_argument("--dns-timeout", type=float, default=2, help="DNS timeout per host in seconds (default: 2)")
@@ -715,13 +715,20 @@ def main():
     parser.add_argument("--trace-hops", type=int, default=30, help="max hops per trace (default: 30)")
     args = parser.parse_args()
 
-    if not os.path.isfile(args.infile):
-        sys.exit(f"File not found: {args.infile}")
-    print(f"[*] Parsing {args.infile}...")
-    hosts = parse_masscan(args.infile)
+    hosts = {}
+    for infile in args.infile:
+        if not os.path.isfile(infile):
+            sys.exit(f"File not found: {infile}")
+        print(f"[*] Parsing {infile}...")
+        parsed = parse_masscan(infile)
+        for ip, ports in parsed.items():
+            existing = set(hosts.get(ip, []))
+            existing.update(ports)
+            hosts[ip] = list(existing)
+        print(f"    {len(parsed)} hosts from this file.")
     if not hosts:
         sys.exit("No hosts found in scan data.")
-    print(f"[*] Found {len(hosts)} hosts.")
+    print(f"[*] {len(hosts)} unique hosts total.")
 
     hostnames = {}
     if not args.no_dns:
