@@ -620,6 +620,10 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
     <div id="controls" style="margin-top:8px;display:flex;gap:6px">
         <button id="btn-expand-all" class="ctrl-btn">Expand All</button>
         <button id="btn-collapse-all" class="ctrl-btn">Collapse All</button>
+        <button id="btn-layout" class="ctrl-btn">Auto Layout</button>
+        <button id="btn-save" class="ctrl-btn">Save Layout</button>
+        <button id="btn-load" class="ctrl-btn">Load Layout</button>
+        <input type="file" id="layout-file" style="display:none" accept=".json">
     </div>
     <div id="legend"></div>
 </div>
@@ -628,6 +632,7 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sigma.js/2.4.0/sigma.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/graphology/0.25.4/graphology.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/graphology-layout-forceatlas2@0.10.1/build/graphology-layout-forceatlas2.min.js"></script>
 
 <script>
 const GW_NODES = {json.dumps(gw_nodes, separators=(',', ':'))};
@@ -976,6 +981,125 @@ document.getElementById("btn-collapse-all").onclick = () => {{
     [...expanded].forEach(s => collapseSubnet(s));
     updateLegendStates();
 }};
+
+function getLayoutKey() {{
+    const nodes = graph.nodes().sort().join(",");
+    let h = 0;
+    for (let i = 0; i < nodes.length; i++) {{
+        h = ((h << 5) - h + nodes.charCodeAt(i)) | 0;
+    }}
+    return "netmap_layout_" + Math.abs(h);
+}}
+
+function savePositions() {{
+    const pos = {{}};
+    graph.forEachNode((n, attrs) => {{
+        pos[n] = {{x: attrs.x, y: attrs.y}};
+    }});
+    return pos;
+}}
+
+function loadPositions(pos) {{
+    graph.forEachNode((n, attrs) => {{
+        if (pos[n]) {{
+            graph.setNodeAttribute(n, "x", pos[n].x);
+            graph.setNodeAttribute(n, "y", pos[n].y);
+        }}
+    }});
+    renderer.refresh();
+}}
+
+function runForceLayout() {{
+    if (typeof ForceAtlas2 !== "undefined") {{
+        const settings = ForceAtlas2.inferSettings(graph);
+        settings.gravity = 1;
+        settings.scalingRatio = 10;
+        settings.barnesHutOptimize = true;
+        settings.slowDown = 5;
+        ForceAtlas2.assign(graph, {{settings: settings, iterations: 200}});
+    }} else {{
+        const nodes = graph.nodes();
+        for (let iter = 0; iter < 300; iter++) {{
+            const forces = {{}};
+            nodes.forEach(n => forces[n] = {{fx: 0, fy: 0}});
+            for (let i = 0; i < nodes.length; i++) {{
+                const a = graph.getNodeAttributes(nodes[i]);
+                for (let j = i + 1; j < nodes.length; j++) {{
+                    const b = graph.getNodeAttributes(nodes[j]);
+                    let dx = a.x - b.x, dy = a.y - b.y;
+                    let d2 = dx*dx + dy*dy + 1;
+                    let rep = 500 / d2;
+                    forces[nodes[i]].fx += dx * rep;
+                    forces[nodes[i]].fy += dy * rep;
+                    forces[nodes[j]].fx -= dx * rep;
+                    forces[nodes[j]].fy -= dy * rep;
+                }}
+            }}
+            graph.forEachEdge((e, ea, src, tgt) => {{
+                const a = graph.getNodeAttributes(src);
+                const b = graph.getNodeAttributes(tgt);
+                let dx = b.x - a.x, dy = b.y - a.y;
+                let d = Math.sqrt(dx*dx + dy*dy) + 0.1;
+                let attr = (d - 20) * 0.01;
+                forces[src].fx += dx * attr;
+                forces[src].fy += dy * attr;
+                forces[tgt].fx -= dx * attr;
+                forces[tgt].fy -= dy * attr;
+            }});
+            nodes.forEach(n => {{
+                const a = graph.getNodeAttributes(n);
+                graph.setNodeAttribute(n, "x", a.x + Math.max(-5, Math.min(5, forces[n].fx)));
+                graph.setNodeAttribute(n, "y", a.y + Math.max(-5, Math.min(5, forces[n].fy)));
+            }});
+        }}
+    }}
+    renderer.refresh();
+    localStorage.setItem(getLayoutKey(), JSON.stringify(savePositions()));
+}}
+
+document.getElementById("btn-layout").onclick = () => {{
+    runForceLayout();
+}};
+
+document.getElementById("btn-save").onclick = () => {{
+    const pos = savePositions();
+    const blob = new Blob([JSON.stringify(pos, null, 2)], {{type: "application/json"}});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "netmap_layout.json";
+    a.click();
+    localStorage.setItem(getLayoutKey(), JSON.stringify(pos));
+}};
+
+document.getElementById("btn-load").onclick = () => {{
+    document.getElementById("layout-file").click();
+}};
+
+document.getElementById("layout-file").onchange = (ev) => {{
+    const file = ev.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {{
+        try {{
+            const pos = JSON.parse(e.target.result);
+            loadPositions(pos);
+            localStorage.setItem(getLayoutKey(), JSON.stringify(pos));
+        }} catch(ex) {{ console.error("Bad layout file", ex); }}
+    }};
+    reader.readAsText(file);
+}};
+
+// Auto-load saved layout or run force layout
+const savedLayout = localStorage.getItem(getLayoutKey());
+if (savedLayout) {{
+    try {{
+        loadPositions(JSON.parse(savedLayout));
+    }} catch(ex) {{
+        runForceLayout();
+    }}
+}} else {{
+    runForceLayout();
+}}
 </script>
 </body>
 </html>"""
