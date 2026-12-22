@@ -117,40 +117,66 @@ def get_nic_dns():
     return nic_dns
 
 
-def resolve_ip(ip, dns_servers=None, timeout=2):
-    if dns_servers:
-        for srv in dns_servers:
-            try:
-                result = subprocess.run(
-                    ["dig", "-x", ip, f"@{srv}", "+short", f"+time={int(timeout)}", "+tries=1", "+retry=0"],
-                    capture_output=True, text=True, timeout=timeout + 3
-                )
-                for line in result.stdout.strip().split("\n"):
-                    name = line.strip().rstrip(".")
-                    if name and not name.startswith(";") and re.match(r"^[a-zA-Z0-9._-]+$", name):
-                        return ip, name
-            except Exception:
-                continue
+def _dig_resolve(ip, srv, timeout=2):
     try:
-        hostname = socket.gethostbyaddr(ip)[0]
-        return ip, hostname
-    except (socket.herror, socket.timeout, OSError):
-        return ip, ""
+        result = subprocess.run(
+            ["dig", "-x", ip, f"@{srv}", "+short", f"+time={int(timeout)}", "+tries=1", "+retry=0"],
+            capture_output=True, text=True, timeout=timeout + 3
+        )
+        for line in result.stdout.strip().split("\n"):
+            name = line.strip().rstrip(".")
+            if name and not name.startswith(";") and re.match(r"^[a-zA-Z0-9._-]+$", name):
+                return name
+    except Exception:
+        pass
+    return ""
 
 
 def resolve_all(ips, workers=100, timeout=2, dns_servers=None):
-    hostnames = {}
+    hostnames = {ip: "" for ip in ips}
     total = len(ips)
-    done = 0
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(resolve_ip, ip, dns_servers, timeout): ip for ip in ips}
-        for f in as_completed(futures):
-            ip, hostname = f.result()
-            hostnames[ip] = hostname
-            done += 1
-            if done % 500 == 0 or done == total:
-                print(f"    [{done}/{total}] resolved...")
+    if dns_servers:
+        for srv in dns_servers:
+            unresolved = [ip for ip in ips if not hostnames[ip]]
+            if not unresolved:
+                break
+            done = 0
+            print(f"    Trying DNS {srv} for {len(unresolved)} hosts...")
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = {pool.submit(_dig_resolve, ip, srv, timeout): ip for ip in unresolved}
+                for f in as_completed(futures):
+                    ip = futures[f]
+                    name = f.result()
+                    if name:
+                        hostnames[ip] = name
+                    done += 1
+                    if done % 500 == 0 or done == total:
+                        print(f"    [{done}/{len(unresolved)}] queried...")
+            resolved_this = sum(1 for ip in unresolved if hostnames[ip])
+            print(f"    {resolved_this} resolved from {srv}")
+
+    unresolved = [ip for ip in ips if not hostnames[ip]]
+    if unresolved:
+        done = 0
+        print(f"    System resolver for {len(unresolved)} remaining...")
+        socket.setdefaulttimeout(timeout)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            def _sys_resolve(ip):
+                try:
+                    return ip, socket.gethostbyaddr(ip)[0]
+                except (socket.herror, socket.timeout, OSError):
+                    return ip, ""
+            futures = {pool.submit(_sys_resolve, ip): ip for ip in unresolved}
+            for f in as_completed(futures):
+                ip, name = f.result()
+                if name:
+                    hostnames[ip] = name
+                done += 1
+                if done % 500 == 0 or done == len(unresolved):
+                    print(f"    [{done}/{len(unresolved)}] queried...")
+        socket.setdefaulttimeout(None)
+
     return hostnames
 
 
