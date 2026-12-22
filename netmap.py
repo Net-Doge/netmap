@@ -712,7 +712,7 @@ def main():
     parser.add_argument("--dns-timeout", type=float, default=2, help="DNS timeout per host in seconds (default: 2)")
     parser.add_argument("--traceroute", action="store_true", help="run traceroute per /24 subnet (needs root)")
     parser.add_argument("--trace-workers", type=int, default=20, help="concurrent traceroute threads (default: 20)")
-    parser.add_argument("--trace-hops", type=int, default=30, help="max hops per trace (default: 30)")
+    parser.add_argument("--max-hops", type=int, default=30, help="max hops per traceroute (default: 30)")
     args = parser.parse_args()
 
     hosts = {}
@@ -745,7 +745,7 @@ def main():
         for ip in hosts:
             subs[subnet_of(ip)].append(ip)
         print(f"[*] Running traceroute on {len(subs)} subnets...")
-        routes = trace_subnets(dict(subs), workers=args.trace_workers, max_hops=args.trace_hops)
+        routes = trace_subnets(dict(subs), workers=args.trace_workers, max_hops=args.max_hops)
         print(f"[+] Traced {len(routes)} routes.")
         if not args.no_dns:
             router_ips = set()
