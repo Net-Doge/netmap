@@ -398,7 +398,7 @@ ROUTERS.forEach(n => {{
 
 ROUTE_EDGES.forEach(e => {{
     if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
-        try {{ graph.addEdge(e.source, e.target, {{color: "#ff664466", size: 1.5}}); }} catch(ex) {{}}
+        try {{ graph.addEdge(e.source, e.target, {{color: "#553322", size: 1.5}}); }} catch(ex) {{}}
     }}
 }});
 
@@ -416,7 +416,7 @@ function expandSubnet(subnet) {{
                 ports: h.ports, port_count: h.port_count,
                 nodeType: "host", originalColor: h.color, originalSize: h.size
             }});
-            try {{ graph.addEdge(gwId, h.id, {{color: "#ffffff08", size: 0.3}}); }} catch(ex) {{}}
+            try {{ graph.addEdge(gwId, h.id, {{color: "#2a2a35", size: 0.3}}); }} catch(ex) {{}}
         }}
     }});
     expanded.add(subnet);
@@ -463,7 +463,7 @@ const renderer = new Sigma(graph, sigmaContainer, {{
     labelSize: 12,
     minCameraRatio: 0.01,
     maxCameraRatio: 20,
-    defaultEdgeColor: "#333344",
+    defaultEdgeColor: "#1e1e28",
     defaultEdgeType: "arrow",
     enableEdgeEvents: false,
     doubleClickZoomingDuration: 0,
