@@ -380,14 +380,15 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, output_path)
         })
 
         host_list = []
+        spacing = max(6, min(12, 3 + len(ips) // 20))
         for i, ip in enumerate(ips):
             ports = hosts[ip]
             port_str = ", ".join(f"{p}/{pr}" for p, pr in sorted(ports))
             hn = hostnames.get(ip, "")
             label = f"{hn} ({ip})" if hn else ip
             size = max(4, min(14, 3 + len(ports) * 2))
-            ox = (i % cols) * 3.5 - (cols * 3.5) / 2
-            oy = (i // cols) * 3.5 + 4
+            ox = (i % cols) * spacing - (cols * spacing) / 2
+            oy = (i // cols) * spacing + spacing * 2
             sources = sorted(host_sources.get(ip, []))
             host_list.append({
                 "id": ip,
