@@ -623,6 +623,7 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         <button id="btn-layout" class="ctrl-btn">Auto Layout</button>
         <button id="btn-save" class="ctrl-btn">Save Layout</button>
         <button id="btn-load" class="ctrl-btn">Load Layout</button>
+        <button id="btn-clear" class="ctrl-btn">Clear Layout</button>
         <input type="file" id="layout-file" style="display:none" accept=".json">
     </div>
     <div id="legend"></div>
@@ -1073,6 +1074,11 @@ document.getElementById("btn-save").onclick = () => {{
 
 document.getElementById("btn-load").onclick = () => {{
     document.getElementById("layout-file").click();
+}};
+
+document.getElementById("btn-clear").onclick = () => {{
+    localStorage.removeItem(getLayoutKey());
+    location.reload();
 }};
 
 document.getElementById("layout-file").onchange = (ev) => {{
