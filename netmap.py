@@ -85,6 +85,7 @@ def resolve_all(ips, workers=100, timeout=2):
             done += 1
             if done % 500 == 0 or done == total:
                 print(f"    [{done}/{total}] resolved...")
+    socket.setdefaulttimeout(None)
     return hostnames
 
 
@@ -178,8 +179,8 @@ def build_html(hosts, hostnames, routes, output_path):
         cols = max(1, int(math.sqrt(len(ips))))
         gw_id = f"gw:{subnet}"
         subnet_gw_id[subnet] = gw_id
-        gx = (si % 12) * 25
-        gy = (si // 12) * 25
+        gx = (si % 10) * 45
+        gy = (si // 10) * 45
         host_count = len(ips)
         gw_nodes.append({
             "id": gw_id,
@@ -202,8 +203,8 @@ def build_html(hosts, hostnames, routes, output_path):
             hn = hostnames.get(ip, "")
             label = f"{hn} ({ip})" if hn else ip
             size = max(4, min(14, 3 + len(ports) * 2))
-            ox = (i % cols) * 2 - (cols * 2) / 2
-            oy = (i // cols) * 2 + 3
+            ox = (i % cols) * 3.5 - (cols * 3.5) / 2
+            oy = (i // cols) * 3.5 + 4
             host_list.append({
                 "id": ip,
                 "label": label,
@@ -253,8 +254,8 @@ def build_html(hosts, hostnames, routes, output_path):
     for ri, rip in enumerate(sorted(router_set)):
         hn = hostnames.get(rip, "")
         label = f"{hn} ({rip})" if hn else rip
-        rx = -40 - (ri % 8) * 5
-        ry = (ri // 8) * 5
+        rx = -50 - (ri % 6) * 8
+        ry = (ri // 6) * 8
         router_nodes.append({
             "id": rip,
             "label": label,
@@ -397,7 +398,7 @@ ROUTERS.forEach(n => {{
 
 ROUTE_EDGES.forEach(e => {{
     if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
-        try {{ graph.addEdge(e.source, e.target, {{color: "#ff664488", size: 2}}); }} catch(ex) {{}}
+        try {{ graph.addEdge(e.source, e.target, {{color: "#ff664466", size: 1.5}}); }} catch(ex) {{}}
     }}
 }});
 
@@ -415,7 +416,7 @@ function expandSubnet(subnet) {{
                 ports: h.ports, port_count: h.port_count,
                 nodeType: "host", originalColor: h.color, originalSize: h.size
             }});
-            try {{ graph.addEdge(gwId, h.id, {{color: "#ffffff20", size: 0.5}}); }} catch(ex) {{}}
+            try {{ graph.addEdge(gwId, h.id, {{color: "#ffffff08", size: 0.3}}); }} catch(ex) {{}}
         }}
     }});
     expanded.add(subnet);
@@ -462,10 +463,19 @@ const renderer = new Sigma(graph, sigmaContainer, {{
     labelSize: 12,
     minCameraRatio: 0.01,
     maxCameraRatio: 20,
-    defaultEdgeColor: "#444466",
+    defaultEdgeColor: "#333344",
     defaultEdgeType: "arrow",
     enableEdgeEvents: false,
     doubleClickZoomingDuration: 0,
+    labelRenderer: (context, data, settings) => {{
+        const size = settings.labelSize;
+        const font = settings.labelFont;
+        context.font = `${{size}}px ${{font}}`;
+        context.fillStyle = settings.labelColor.color || "#dddddd";
+        context.textAlign = "center";
+        context.textBaseline = "bottom";
+        context.fillText(data.label, data.x, data.y - data.size - 3);
+    }},
 }});
 
 // Disable sigma double-click zoom
@@ -500,13 +510,30 @@ renderer.on("clickNode", ({{ node }}) => {{
 }});
 
 // Drag gateway = move group
-let dragLastEvt = null;
+let dragGwStartX = 0, dragGwStartY = 0;
+let dragMouseStartX = 0, dragMouseStartY = 0;
+let dragChildOffsets = [];
+
 renderer.on("downNode", ({{ node, event }}) => {{
     const attrs = graph.getNodeAttributes(node);
     if (attrs.nodeType !== "gateway") return;
     dragNode = node;
     isDragging = false;
-    dragLastEvt = null;
+    dragGwStartX = attrs.x;
+    dragGwStartY = attrs.y;
+    const mouseGraph = renderer.viewportToGraph(event);
+    dragMouseStartX = mouseGraph.x;
+    dragMouseStartY = mouseGraph.y;
+    dragChildOffsets = [];
+    if (expanded.has(attrs.subnet)) {{
+        const hosts = SUBNET_HOSTS[attrs.subnet] || [];
+        hosts.forEach(h => {{
+            if (graph.hasNode(h.id)) {{
+                const ha = graph.getNodeAttributes(h.id);
+                dragChildOffsets.push({{id: h.id, ox: ha.x - attrs.x, oy: ha.y - attrs.y}});
+            }}
+        }});
+    }}
     renderer.getCamera().disable();
 }});
 
@@ -517,37 +544,29 @@ renderer.getMouseCaptor().on("mousemovebody", (e) => {{
     }}
     if (!dragNode) return;
     isDragging = true;
+    e.preventSigmaDefault();
+    e.original.preventDefault();
+    e.original.stopPropagation();
 
-    const ox = e.original.offsetX;
-    const oy = e.original.offsetY;
-    if (dragLastEvt) {{
-        const prev = renderer.viewportToGraph(dragLastEvt);
-        const curr = renderer.viewportToGraph({{x: ox, y: oy}});
-        const dx = curr.x - prev.x;
-        const dy = curr.y - prev.y;
+    const mouseGraph = renderer.viewportToGraph(e);
+    const dx = mouseGraph.x - dragMouseStartX;
+    const dy = mouseGraph.y - dragMouseStartY;
+    const newX = dragGwStartX + dx;
+    const newY = dragGwStartY + dy;
 
-        const gwAttrs = graph.getNodeAttributes(dragNode);
-        graph.setNodeAttribute(dragNode, "x", gwAttrs.x + dx);
-        graph.setNodeAttribute(dragNode, "y", gwAttrs.y + dy);
+    graph.setNodeAttribute(dragNode, "x", newX);
+    graph.setNodeAttribute(dragNode, "y", newY);
 
-        if (expanded.has(gwAttrs.subnet)) {{
-            const hosts = SUBNET_HOSTS[gwAttrs.subnet] || [];
-            hosts.forEach(h => {{
-                if (graph.hasNode(h.id)) {{
-                    const ha = graph.getNodeAttributes(h.id);
-                    graph.setNodeAttribute(h.id, "x", ha.x + dx);
-                    graph.setNodeAttribute(h.id, "y", ha.y + dy);
-                }}
-            }});
-        }}
-    }}
-    dragLastEvt = {{x: ox, y: oy}};
+    dragChildOffsets.forEach(c => {{
+        graph.setNodeAttribute(c.id, "x", newX + c.ox);
+        graph.setNodeAttribute(c.id, "y", newY + c.oy);
+    }});
 }});
 
 renderer.getMouseCaptor().on("mouseup", () => {{
     if (dragNode) {{
         dragNode = null;
-        dragLastEvt = null;
+        dragChildOffsets = [];
         renderer.getCamera().enable();
         setTimeout(() => {{ isDragging = false; }}, 100);
     }}
