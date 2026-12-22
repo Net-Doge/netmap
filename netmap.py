@@ -626,9 +626,9 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
 </head>
 <body>
 <div id="container"></div>
-<div id="settings-wrap" style="position:fixed;top:10px;left:10px;z-index:25">
+<div id="settings-wrap" style="position:fixed;top:10px;right:10px;z-index:25">
     <button id="btn-settings" class="ctrl-btn" style="font-size:18px;padding:6px 10px;background:rgba(20,20,35,0.85)">&#9881;</button>
-    <div id="settings-menu" style="display:none;position:absolute;left:0;top:100%;margin-top:4px;background:#161620;border:1px solid #3a3a4a;border-radius:5px;padding:6px;z-index:30;min-width:160px">
+    <div id="settings-menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:#161620;border:1px solid #3a3a4a;border-radius:5px;padding:6px;z-index:30;min-width:160px">
         <button id="btn-expand-all" class="ctrl-btn" style="width:100%;margin-bottom:4px">Expand All</button>
         <button id="btn-collapse-all" class="ctrl-btn" style="width:100%;margin-bottom:4px">Collapse All</button>
         <button id="btn-layout" class="ctrl-btn" style="width:100%;margin-bottom:4px">Auto Layout</button>
