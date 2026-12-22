@@ -219,20 +219,35 @@ def build_html(hosts, hostnames, routes, output_path):
             })
         subnet_hosts[subnet] = host_list
 
+    host_to_gw = {}
+    for subnet, ips in subnets.items():
+        gw = subnet_gw_id.get(subnet)
+        if gw:
+            for ip in ips:
+                host_to_gw[ip] = gw
+
+    def resolve_hop(hop):
+        """Map a hop to a visible node: router stays as-is, scanned host maps to its gateway."""
+        if hop in host_to_gw:
+            return host_to_gw[hop]
+        return hop
+
     route_edges = []
     if routes:
         for subnet, rdata in routes.items():
             hops = rdata["hops"]
             for hop in hops:
-                if hop not in hosts and not hop.startswith("gw:"):
+                if hop not in hosts:
                     router_set.add(hop)
             gw = subnet_gw_id.get(subnet)
             if not gw:
                 continue
-            if hops:
-                route_edges.append({"source": hops[-1], "target": gw})
-            for i in range(len(hops) - 1):
-                route_edges.append({"source": hops[i], "target": hops[i+1]})
+            resolved = [resolve_hop(h) for h in hops]
+            if resolved:
+                route_edges.append({"source": resolved[-1], "target": gw})
+            for i in range(len(resolved) - 1):
+                if resolved[i] != resolved[i+1]:
+                    route_edges.append({"source": resolved[i], "target": resolved[i+1]})
 
     router_nodes = []
     for ri, rip in enumerate(sorted(router_set)):
