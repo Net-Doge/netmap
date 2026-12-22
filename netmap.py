@@ -319,7 +319,7 @@ def color_for_subnet(subnet):
     return hsl_to_hex(hue, 70, 55)
 
 
-def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts, scan_times, host_timestamps, output_path):
+def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags, output_path):
     """Generate standalone HTML with sigma.js network map."""
     subnets = defaultdict(list)
     for ip in hosts:
@@ -1324,7 +1324,7 @@ def main():
             print(f"[+] Scanner NICs in scan/routes: {', '.join(sorted(scanner_ips))}")
 
     print("[*] Building map...")
-    build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, host_timestamps, args.outfile)
+    build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags, args.outfile)
 
 
 if __name__ == "__main__":
