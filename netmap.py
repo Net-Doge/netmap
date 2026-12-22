@@ -122,12 +122,13 @@ def resolve_ip(ip, dns_servers=None, timeout=2):
         for srv in dns_servers:
             try:
                 result = subprocess.run(
-                    ["dig", "-x", ip, f"@{srv}", "+short", f"+time={int(timeout)}", "+tries=1"],
-                    capture_output=True, text=True, timeout=timeout + 2
+                    ["dig", "-x", ip, f"@{srv}", "+short", f"+time={int(timeout)}", "+tries=1", "+retry=0"],
+                    capture_output=True, text=True, timeout=timeout + 3
                 )
-                name = result.stdout.strip().rstrip(".")
-                if name and not re.match(r"^;", name) and "NXDOMAIN" not in name:
-                    return ip, name
+                for line in result.stdout.strip().split("\n"):
+                    name = line.strip().rstrip(".")
+                    if name and not name.startswith(";") and re.match(r"^[a-zA-Z0-9._-]+$", name):
+                        return ip, name
             except Exception:
                 continue
     try:
