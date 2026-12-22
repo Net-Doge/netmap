@@ -503,9 +503,11 @@ renderer.getMouseCaptor().on("mousemovebody", (e) => {{
     if (!dragNode) return;
     isDragging = true;
 
+    const ox = e.original.offsetX;
+    const oy = e.original.offsetY;
     if (dragLastEvt) {{
-        const prev = renderer.viewportToGraph({{x: dragLastEvt.x, y: dragLastEvt.y}});
-        const curr = renderer.viewportToGraph({{x: e.x, y: e.y}});
+        const prev = renderer.viewportToGraph(dragLastEvt);
+        const curr = renderer.viewportToGraph({{x: ox, y: oy}});
         const dx = curr.x - prev.x;
         const dy = curr.y - prev.y;
 
@@ -524,7 +526,7 @@ renderer.getMouseCaptor().on("mousemovebody", (e) => {{
             }});
         }}
     }}
-    dragLastEvt = {{x: e.x, y: e.y}};
+    dragLastEvt = {{x: ox, y: oy}};
 }});
 
 renderer.getMouseCaptor().on("mouseup", () => {{
