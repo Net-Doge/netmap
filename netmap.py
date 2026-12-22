@@ -726,15 +726,7 @@ const renderer = new Sigma(graph, sigmaContainer, {{
         context.textBaseline = "bottom";
         context.fillText(data.label, data.x, data.y - data.size - 3);
     }},
-    hoverRenderer: (context, data, settings) => {{
-        const size = settings.labelSize + 2;
-        const font = settings.labelFont;
-        context.font = `bold ${{size}}px ${{font}}`;
-        context.fillStyle = "#ffffff";
-        context.textAlign = "center";
-        context.textBaseline = "bottom";
-        context.fillText(data.label, data.x, data.y - data.size - 3);
-    }},
+    hoverRenderer: () => {{}},
 }});
 
 // Disable sigma double-click zoom
