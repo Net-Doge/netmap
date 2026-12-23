@@ -1014,23 +1014,58 @@ function renderChain() {{
         }}
     }}
 
+    // Build ordered full path for numbering + gradient
+    const fullPath = [];
+    for (let i = 0; i < chainNodes.length - 1; i++) {{
+        const seg = bfsPath(chainNodes[i], chainNodes[i+1]);
+        if (!seg) continue;
+        if (i === 0) fullPath.push(...seg);
+        else fullPath.push(...seg.slice(1));
+    }}
+    const pathOrder = {{}};
+    fullPath.forEach((n, i) => {{ if (!(n in pathOrder)) pathOrder[n] = i; }});
+    const maxStep = fullPath.length - 1 || 1;
+
+    function stepColor(step) {{
+        const t = step / maxStep;
+        const r = Math.round(68 + (255 - 68) * t);
+        const g = Math.round(255 - (255 - 68) * t);
+        const b = 68;
+        return `#${{r.toString(16).padStart(2,'0')}}${{g.toString(16).padStart(2,'0')}}${{b.toString(16).padStart(2,'0')}}`;
+    }}
+
     graph.forEachNode((n, a) => {{
-        if (pivotSet.has(n)) {{
-            const idx = chainNodes.indexOf(n);
-            const col = idx === 0 ? "#44ff44" : idx === chainNodes.length - 1 ? "#ff4444" : "#ffdd44";
+        if (n in pathOrder) {{
+            const step = pathOrder[n];
+            const col = stepColor(step);
             graph.setNodeAttribute(n, "color", col);
-            graph.setNodeAttribute(n, "size", a.originalSize * 1.5);
-        }} else if (pathNodes.has(n)) {{
-            graph.setNodeAttribute(n, "color", "#ff8844");
-            graph.setNodeAttribute(n, "size", a.originalSize * 1.2);
+            const sz = pivotSet.has(n) ? a.originalSize * 1.5 : a.originalSize * 1.2;
+            graph.setNodeAttribute(n, "size", sz);
+            const num = step + 1;
+            const base = a.hostname ? `${{a.hostname}} (${{n.replace("gw:","") }})` : n.replace("gw:","");
+            graph.setNodeAttribute(n, "label", `[${{num}}] ${{base}}`);
         }} else {{
             graph.setNodeAttribute(n, "color", "#1a1a2e");
             graph.setNodeAttribute(n, "size", a.originalSize * 0.3);
         }}
     }});
+
+    // Color edges along path with gradient too
+    for (let i = 0; i < fullPath.length - 1; i++) {{
+        const a = fullPath[i], b = fullPath[i+1];
+        const col = stepColor(i);
+        graph.forEachEdge(a, (edge, ea, src, tgt) => {{
+            if ((src === a && tgt === b) || (tgt === a && src === b)) {{
+                graph.setEdgeAttribute(edge, "color", col);
+                graph.setEdgeAttribute(edge, "size", 3);
+            }}
+        }});
+    }}
     graph.forEachEdge((e, a) => {{
-        graph.setEdgeAttribute(e, "color", pathEdges.has(e) ? "#ffdd44" : "#0a0a14");
-        graph.setEdgeAttribute(e, "size", pathEdges.has(e) ? 3 : 0.1);
+        if (!pathEdges.has(e)) {{
+            graph.setEdgeAttribute(e, "color", "#0a0a14");
+            graph.setEdgeAttribute(e, "size", 0.1);
+        }}
     }});
     renderer.refresh();
 }}
@@ -1045,6 +1080,7 @@ function clearChain() {{
         const c = a.stale ? "#1a1a2e" : a.originalColor;
         graph.setNodeAttribute(n, "color", c);
         graph.setNodeAttribute(n, "size", a.originalSize);
+        applyCustomLabel(n);
     }});
     graph.forEachEdge((e, a) => {{
         graph.setEdgeAttribute(e, "color", a.originalEdgeColor || "#2a2a35");
