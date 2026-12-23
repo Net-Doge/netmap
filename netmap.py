@@ -1429,9 +1429,9 @@ function expandSupernet(snId) {{
     const allChildNodes = [];
 
     // Fan layout: hops in a row below supernet, /24s in columns below each hop
-    const hopGap = Math.max(xSpacing, 20);
+    const hopGap = 12;
     const totalHopW = (activeHops.length - 1) * hopGap;
-    const hopY = snAttrs.y - 12;
+    const hopY = snAttrs.y - 8;
 
     activeHops.forEach((hop, hi) => {{
         const router = ROUTERS.find(r => r.id === hop);
@@ -1454,14 +1454,14 @@ function expandSupernet(snId) {{
         // /24s in compact grid below this hop
         const mySubs = hopToSubs[hop];
         const subCols = Math.max(1, Math.ceil(Math.sqrt(mySubs.length)));
-        const subTotalW = (subCols - 1) * 10;
+        const subTotalW = (subCols - 1) * 7;
         mySubs.forEach((subnet, si) => {{
             const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
             if (!gwData || graph.hasNode(gwData.id)) return;
             const col = si % subCols;
             const row = Math.floor(si / subCols);
-            const gx = hx - subTotalW / 2 + col * 10;
-            const gy = hopY - 10 - row * 10;
+            const gx = hx - subTotalW / 2 + col * 7;
+            const gy = hopY - 7 - row * 7;
             graph.addNode(gwData.id, {{
                 x: gx, y: gy, size: gwData.size, color: gwData.color,
                 label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
@@ -1477,14 +1477,14 @@ function expandSupernet(snId) {{
     // No-hop /24s directly below supernet
     if (noHopSubs.length > 0) {{
         const nhCols = Math.max(1, Math.ceil(Math.sqrt(noHopSubs.length)));
-        const nhTotalW = (nhCols - 1) * 10;
+        const nhTotalW = (nhCols - 1) * 7;
         noHopSubs.forEach((subnet, si) => {{
             const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
             if (!gwData || graph.hasNode(gwData.id)) return;
             const col = si % nhCols;
             const row = Math.floor(si / nhCols);
-            const gx = snAttrs.x - nhTotalW / 2 + col * 10;
-            const gy = hopY - 10 - row * 10;
+            const gx = snAttrs.x - nhTotalW / 2 + col * 7;
+            const gy = hopY - 7 - row * 7;
             graph.addNode(gwData.id, {{
                 x: gx, y: gy, size: gwData.size, color: gwData.color,
                 label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
