@@ -600,7 +600,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
 
         host_list = []
         host_color = dim_color(subnet_colors[subnet], 0.55)
-        spacing = max(8, min(16, 6 + len(ips) // 20))
+        spacing = max(5, min(10, 4 + len(ips) // 30))
         rows_total = math.ceil(len(ips) / cols)
         for i, ip in enumerate(ips):
             ports = hosts[ip]
@@ -1407,9 +1407,9 @@ function expandSupernet(snId) {{
     const maxHostsInSub = Math.max(...subs.map(s => (SUBNET_HOSTS[s] || []).length), 1);
     const hostCols = Math.max(1, Math.ceil(Math.sqrt(maxHostsInSub)));
     const hostRows = Math.ceil(maxHostsInSub / hostCols);
-    const hSpacing = 12;
-    const xSpacing = Math.max(50, hostCols * hSpacing + 30);
-    const ySpacing = Math.max(50, hostRows * hSpacing + 40);
+    const hSpacing = 8;
+    const xSpacing = Math.max(30, hostCols * hSpacing + 15);
+    const ySpacing = Math.max(30, hostRows * hSpacing + 20);
 
     // Group /24s by their last-hop parent
     const hopToSubs = {{}};
@@ -1424,26 +1424,23 @@ function expandSupernet(snId) {{
         }}
     }});
 
-    // Only show last-hops that directly serve /24s, not full internal chain
+    // Only show last-hops that directly serve /24s
     const activeHops = Object.keys(hopToSubs);
-    const allChildNodes = []; // {{id, x, y}} for force sim
+    const allChildNodes = [];
 
-    // Initial placement: scatter around supernet
-    const totalNodes = activeHops.length + subs.length;
-    const radius = Math.max(60, Math.sqrt(totalNodes) * 25);
-    let ni = 0;
+    // Fan layout: hops in a row below supernet, /24s in columns below each hop
+    const hopGap = Math.max(xSpacing, 40);
+    const totalHopW = (activeHops.length - 1) * hopGap;
+    const hopY = snAttrs.y - 25;
 
-    // Add only last-hop nodes (ones with /24s under them)
-    activeHops.forEach(hop => {{
+    activeHops.forEach((hop, hi) => {{
         const router = ROUTERS.find(r => r.id === hop);
         if (!router || graph.hasNode(hop)) return;
-        const angle = (2 * Math.PI * ni) / Math.max(totalNodes, 1) - Math.PI / 2;
-        const ix = snAttrs.x + Math.cos(angle) * radius * 0.5;
-        const iy = snAttrs.y - 30 + Math.sin(angle) * radius * 0.5;
+        const hx = snAttrs.x - totalHopW / 2 + hi * hopGap;
         const isLb = lbHops.has(hop);
         const lbl = isLb ? `LB: ${{router.label || hop}}` : (router.label || hop);
         graph.addNode(hop, {{
-            x: ix, y: iy,
+            x: hx, y: hopY,
             size: isLb ? 8 : (router.size || 6),
             color: isLb ? "#ffaa44" : (router.color || "#555566"),
             label: lbl, hostname: router.hostname || "", subnet: "", ports: "", port_count: 0,
@@ -1452,33 +1449,53 @@ function expandSupernet(snId) {{
             originalSize: isLb ? 8 : (router.size || 6), parentSupernet: snId
         }});
         supernetChildren[snId].push(hop);
-        allChildNodes.push({{id: hop, x: ix, y: iy}});
-        ni++;
+        allChildNodes.push({{id: hop, x: hx, y: hopY}});
+
+        // /24s in compact grid below this hop
+        const mySubs = hopToSubs[hop];
+        const subCols = Math.max(1, Math.ceil(Math.sqrt(mySubs.length)));
+        const subTotalW = (subCols - 1) * 15;
+        mySubs.forEach((subnet, si) => {{
+            const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
+            if (!gwData || graph.hasNode(gwData.id)) return;
+            const col = si % subCols;
+            const row = Math.floor(si / subCols);
+            const gx = hx - subTotalW / 2 + col * 15;
+            const gy = hopY - 15 - row * 15;
+            graph.addNode(gwData.id, {{
+                x: gx, y: gy, size: gwData.size, color: gwData.color,
+                label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
+                nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
+                parentSupernet: snId
+            }});
+            supernetChildren[snId].push(gwData.id);
+            allChildNodes.push({{id: gwData.id, x: gx, y: gy}});
+            try {{ graph.addEdge(hop, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
+        }});
     }});
 
-    // Add /24 gateway nodes + edges to their last-hop
-    subs.forEach(subnet => {{
-        const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
-        if (!gwData || graph.hasNode(gwData.id)) return;
-        const angle = (2 * Math.PI * ni) / Math.max(totalNodes, 1) - Math.PI / 2;
-        const gx = snAttrs.x + Math.cos(angle) * radius;
-        const gy = snAttrs.y - 30 + Math.sin(angle) * radius;
-        graph.addNode(gwData.id, {{
-            x: gx, y: gy, size: gwData.size, color: gwData.color,
-            label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
-            nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
-            parentSupernet: snId
-        }});
-        supernetChildren[snId].push(gwData.id);
-        allChildNodes.push({{id: gwData.id, x: gx, y: gy}});
-        ni++;
-        const hop = subLastHop[subnet];
-        if (hop && graph.hasNode(hop)) {{
-            try {{ graph.addEdge(hop, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
-        }} else {{
+    // No-hop /24s directly below supernet
+    if (noHopSubs.length > 0) {{
+        const nhCols = Math.max(1, Math.ceil(Math.sqrt(noHopSubs.length)));
+        const nhTotalW = (nhCols - 1) * 15;
+        noHopSubs.forEach((subnet, si) => {{
+            const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
+            if (!gwData || graph.hasNode(gwData.id)) return;
+            const col = si % nhCols;
+            const row = Math.floor(si / nhCols);
+            const gx = snAttrs.x - nhTotalW / 2 + col * 15;
+            const gy = hopY - 15 - row * 15;
+            graph.addNode(gwData.id, {{
+                x: gx, y: gy, size: gwData.size, color: gwData.color,
+                label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
+                nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
+                parentSupernet: snId
+            }});
+            supernetChildren[snId].push(gwData.id);
+            allChildNodes.push({{id: gwData.id, x: gx, y: gy}});
             try {{ graph.addEdge(snId, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
-        }}
-    }});
+        }});
+    }}
 
     // Rebuild route edges so force sim has edges to work with
     rebuildAllRouteEdges();
@@ -1495,44 +1512,7 @@ function expandSupernet(snId) {{
         }}
     }});
 
-    // D3-force layout on supernet children
-    const childSet = new Set(allChildNodes.map(c => c.id));
-
-    // Collect internal edges for D3 links
-    const d3links = [];
-    graph.forEachEdge((e, attrs, src, tgt) => {{
-        if (childSet.has(src) && childSet.has(tgt)) {{
-            d3links.push({{source: src, target: tgt}});
-        }} else if (src === snId && childSet.has(tgt)) {{
-            d3links.push({{source: "__sn__", target: tgt}});
-        }} else if (childSet.has(src) && tgt === snId) {{
-            d3links.push({{source: src, target: "__sn__"}});
-        }}
-    }});
-
-    // Build D3 nodes array — supernet node pinned at center
-    const d3nodes = [{{id: "__sn__", fx: snAttrs.x, fy: snAttrs.y}}];
-    allChildNodes.forEach(c => {{
-        d3nodes.push({{id: c.id, x: c.x, y: c.y}});
-    }});
-
-    const sim = d3.forceSimulation(d3nodes)
-        .force("center", d3.forceCenter(snAttrs.x, snAttrs.y).strength(0.50))
-        .force("charge", d3.forceManyBody().strength(-17.08))
-        .force("link", d3.forceLink(d3links).id(d => d.id).strength(1.00).distance(30))
-        .stop();
-
-    // Run 120 ticks synchronously
-    for (let i = 0; i < 120; i++) sim.tick();
-
-    // Apply final positions
-    d3nodes.forEach(n => {{
-        if (n.id === "__sn__") return;
-        if (graph.hasNode(n.id)) {{
-            graph.setNodeAttribute(n.id, "x", n.x);
-            graph.setNodeAttribute(n.id, "y", n.y);
-        }}
-    }});
+    // No D3 force for expand — deterministic grid layout above
 
     expandedSupernets.add(snId);
     renderer.refresh();
