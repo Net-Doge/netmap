@@ -982,7 +982,7 @@ addCollapsedRouteEdges();
         if (attrs.nodeType === "router" || attrs.nodeType === "firsthop") routerIds.push(id);
     }});
     // Group routers by their neighbors (shared edges = close neighbors)
-    for (let pass = 0; pass < 3; pass++) {{
+    for (let pass = 0; pass < 8; pass++) {{
         routerIds.forEach(rid => {{
             if (!graph.hasNode(rid)) return;
             const neighbors = graph.neighbors(rid);
