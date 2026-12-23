@@ -575,7 +575,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     router_positions = {}
     for depth in sorted(depth_rings.keys()):
         ring_routers = depth_rings[depth]
-        ring_radius = outer_radius * (0.3 + 0.5 * depth / max(max_depth, 1))
+        ring_radius = outer_radius * (0.5 + 0.45 * depth / max(max_depth, 1))
         for ri, rip in enumerate(sorted(ring_routers, key=lambda r: sorted(router_targets[r]))):
             targets = router_targets[rip]
             if targets:
@@ -587,7 +587,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
                     sum(math.sin(a) for a in target_angles) / len(target_angles),
                     sum(math.cos(a) for a in target_angles) / len(target_angles)
                 )
-                spread = 0.3 / max(depth, 1)
+                spread = 0.5 / max(depth, 1)
                 ring_count = len([r for r in ring_routers
                                   if router_targets[r] & targets])
                 offset = (ri - ring_count / 2) * spread
