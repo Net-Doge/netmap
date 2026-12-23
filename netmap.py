@@ -577,6 +577,74 @@ def build_graph_data(hosts, hostnames, routes, host_sources, scanner_ips, latest
     }
 
 
+def run_force_layout(data, iterations=500, scaling=30, gravity=0.5):
+    """Run ForceAtlas2-like layout on gateways/routers/scanners, then grid hosts around gateways."""
+    nodes = {}
+    for n in data["gw_nodes"] + data["router_nodes"] + data["scanner_nodes"]:
+        nodes[n["id"]] = {"x": n["x"], "y": n["y"], "size": n["size"]}
+
+    edges = []
+    for e in data["route_edges"]:
+        if e["source"] in nodes and e["target"] in nodes:
+            edges.append((e["source"], e["target"]))
+    for gw in data["gw_nodes"]:
+        for other_gw in data["gw_nodes"]:
+            if gw["id"] != other_gw["id"] and gw["subnet"].rsplit(".", 2)[0] == other_gw["subnet"].rsplit(".", 2)[0]:
+                edges.append((gw["id"], other_gw["id"]))
+
+    node_ids = list(nodes.keys())
+    n_nodes = len(node_ids)
+    if n_nodes < 2:
+        return
+
+    for _iter in range(iterations):
+        forces = {nid: [0.0, 0.0] for nid in node_ids}
+        # Repulsion (all pairs)
+        for i in range(n_nodes):
+            for j in range(i + 1, n_nodes):
+                a, b = node_ids[i], node_ids[j]
+                dx = nodes[b]["x"] - nodes[a]["x"]
+                dy = nodes[b]["y"] - nodes[a]["y"]
+                dist = math.sqrt(dx * dx + dy * dy) + 0.1
+                rep = scaling * nodes[a]["size"] * nodes[b]["size"] / dist
+                fx, fy = dx / dist * rep, dy / dist * rep
+                forces[a][0] -= fx; forces[a][1] -= fy
+                forces[b][0] += fx; forces[b][1] += fy
+
+        # Attraction (edges)
+        for src, tgt in edges:
+            dx = nodes[tgt]["x"] - nodes[src]["x"]
+            dy = nodes[tgt]["y"] - nodes[src]["y"]
+            dist = math.sqrt(dx * dx + dy * dy) + 0.1
+            attr = dist * 0.01
+            forces[src][0] += dx * attr
+            forces[src][1] += dy * attr
+            forces[tgt][0] -= dx * attr
+            forces[tgt][1] -= dy * attr
+
+        # Gravity
+        for nid in node_ids:
+            dx, dy = nodes[nid]["x"], nodes[nid]["y"]
+            dist = math.sqrt(dx * dx + dy * dy) + 0.1
+            forces[nid][0] -= gravity * dx / dist * nodes[nid]["size"]
+            forces[nid][1] -= gravity * dy / dist * nodes[nid]["size"]
+
+        # Apply with max displacement
+        max_disp = max(8.0, 20.0 * (1 - _iter / iterations))
+        for nid in node_ids:
+            fx = max(-max_disp, min(max_disp, forces[nid][0]))
+            fy = max(-max_disp, min(max_disp, forces[nid][1]))
+            nodes[nid]["x"] += fx
+            nodes[nid]["y"] += fy
+
+    # Write back positions to data
+    node_map = {n["id"]: n for n in data["gw_nodes"] + data["router_nodes"] + data["scanner_nodes"]}
+    for nid, pos in nodes.items():
+        if nid in node_map:
+            node_map[nid]["x"] = pos["x"]
+            node_map[nid]["y"] = pos["y"]
+
+
 def export_drawio(data, output_path):
     """Export network map as draw.io XML."""
     xml = ['<?xml version="1.0" encoding="UTF-8"?>',
@@ -2107,6 +2175,11 @@ def main():
             vprint(f"[+] Scanner NICs in scan/routes: {', '.join(sorted(scanner_ips))}")
     graph_data = build_graph_data(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags)
     build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags, args.outfile)
+
+    if args.export_drawio or args.export_csv:
+        vprint("[*] Running ForceAtlas2 layout for export...")
+        run_force_layout(graph_data)
+        vprint("[+] Layout complete.")
 
     if args.export_drawio:
         n = export_drawio(graph_data, args.export_drawio)
