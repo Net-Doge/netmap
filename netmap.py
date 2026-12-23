@@ -859,9 +859,13 @@ staleCanvas.style.position = "absolute";
 staleCanvas.style.top = "0";
 staleCanvas.style.left = "0";
 staleCanvas.style.pointerEvents = "none";
-staleCanvas.style.zIndex = "5";
+staleCanvas.style.zIndex = "50";
 sigmaContainer.style.position = "relative";
 sigmaContainer.appendChild(staleCanvas);
+// Ensure stale canvas is above all sigma layers
+Array.from(sigmaContainer.querySelectorAll("canvas")).forEach(c => {{
+    if (c !== staleCanvas) c.style.zIndex = "1";
+}});
 
 function drawStaleRings() {{
     const w = sigmaContainer.offsetWidth;
