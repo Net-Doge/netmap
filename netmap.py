@@ -977,47 +977,65 @@ let chainMode = false;
 let chainNodes = [];
 const btnTrace = document.getElementById("btn-trace");
 
+function bfsPath(src, dst) {{
+    if (src === dst) return [src];
+    const visited = new Set([src]);
+    const queue = [[src]];
+    while (queue.length) {{
+        const path = queue.shift();
+        const cur = path[path.length - 1];
+        const neighbors = graph.neighbors(cur);
+        for (const nb of neighbors) {{
+            if (nb === dst) return [...path, nb];
+            if (!visited.has(nb)) {{
+                visited.add(nb);
+                queue.push([...path, nb]);
+            }}
+        }}
+    }}
+    return null;
+}}
+
 function renderChain() {{
-    const chainSet = new Set(chainNodes);
+    const pathNodes = new Set();
+    const pathEdges = new Set();
+    const pivotSet = new Set(chainNodes);
+
+    // BFS between each consecutive pair
+    for (let i = 0; i < chainNodes.length - 1; i++) {{
+        const seg = bfsPath(chainNodes[i], chainNodes[i+1]);
+        if (!seg) continue;
+        seg.forEach(n => pathNodes.add(n));
+        for (let j = 0; j < seg.length - 1; j++) {{
+            graph.forEachEdge(seg[j], (edge, ea, src, tgt) => {{
+                if ((src === seg[j] && tgt === seg[j+1]) || (tgt === seg[j] && src === seg[j+1]))
+                    pathEdges.add(edge);
+            }});
+        }}
+    }}
+
     graph.forEachNode((n, a) => {{
-        if (chainSet.has(n)) {{
+        if (pivotSet.has(n)) {{
             const idx = chainNodes.indexOf(n);
             const col = idx === 0 ? "#44ff44" : idx === chainNodes.length - 1 ? "#ff4444" : "#ffdd44";
             graph.setNodeAttribute(n, "color", col);
             graph.setNodeAttribute(n, "size", a.originalSize * 1.5);
+        }} else if (pathNodes.has(n)) {{
+            graph.setNodeAttribute(n, "color", "#ff8844");
+            graph.setNodeAttribute(n, "size", a.originalSize * 1.2);
         }} else {{
             graph.setNodeAttribute(n, "color", "#1a1a2e");
             graph.setNodeAttribute(n, "size", a.originalSize * 0.3);
         }}
     }});
     graph.forEachEdge((e, a) => {{
-        graph.setEdgeAttribute(e, "color", "#0a0a14");
-        graph.setEdgeAttribute(e, "size", 0.1);
+        graph.setEdgeAttribute(e, "color", pathEdges.has(e) ? "#ffdd44" : "#0a0a14");
+        graph.setEdgeAttribute(e, "size", pathEdges.has(e) ? 3 : 0.1);
     }});
-    // Draw chain edges
-    for (let i = 0; i < chainNodes.length - 1; i++) {{
-        const a = chainNodes[i], b = chainNodes[i+1];
-        if (!graph.hasNode(a) || !graph.hasNode(b)) continue;
-        let found = false;
-        graph.forEachEdge(a, (edge, ea, src, tgt) => {{
-            if ((src === a && tgt === b) || (tgt === a && src === b)) {{
-                graph.setEdgeAttribute(edge, "color", "#ffdd44");
-                graph.setEdgeAttribute(edge, "size", 3);
-                found = true;
-            }}
-        }});
-        if (!found) {{
-            try {{ graph.addEdge(a, b, {{color: "#ffdd44", size: 3, originalEdgeColor: "#ffdd44", originalEdgeSize: 0.3, chainEdge: true}}); }} catch(ex) {{}}
-        }}
-    }}
     renderer.refresh();
 }}
 
 function clearChain() {{
-    // Remove chain-only edges
-    const toRemove = [];
-    graph.forEachEdge((e, a) => {{ if (a.chainEdge) toRemove.push(e); }});
-    toRemove.forEach(e => graph.dropEdge(e));
     chainMode = false;
     chainNodes = [];
     btnTrace.textContent = "Pivot Chain";
