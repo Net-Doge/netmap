@@ -645,61 +645,6 @@ def run_force_layout(data, iterations=500, scaling=30, gravity=0.5):
             node_map[nid]["y"] = pos["y"]
 
 
-def export_drawio(data, output_path):
-    """Export network map as draw.io XML — collapsed view with subnet summaries."""
-    from collections import defaultdict as dd
-    xml = ['<?xml version="1.0" encoding="UTF-8"?>',
-           '<mxfile><diagram name="netmap"><mxGraphModel><root>',
-           '<mxCell id="0"/><mxCell id="1" parent="0"/>']
-    cid = 2
-    nids = {}
-    scale = 4
-
-    def esc(s):
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
-
-    shapes = {"gateway": "ellipse", "router": "shape=hexagon", "scanner": "shape=doubleCircle"}
-
-    # Collapsed: gateways, routers, scanners only
-    for n in data["gw_nodes"] + data["scanner_nodes"] + data["router_nodes"]:
-        nid = n["id"]
-        x = round(n["x"] * scale)
-        y = round(n["y"] * scale)
-        sz = max(30, round(n["size"] * 6))
-        col = n["color"]
-        label = n.get("label", nid)
-        shape = shapes.get(n["nodeType"], "ellipse")
-        extra = ""
-        if n["nodeType"] == "gateway":
-            hosts = data["subnet_hosts"].get(n["subnet"], [])
-            pc = dd(int)
-            for h in hosts:
-                for p in h.get("ports", "").split(", "):
-                    if p: pc[p] += 1
-            top = sorted(pc.items(), key=lambda x: -x[1])[:5]
-            if top:
-                extra = "&#xa;" + ", ".join(f"{p}({c})" for p, c in top)
-        style = f'{shape};whiteSpace=wrap;fillColor={col};strokeColor=#333;fontColor=#fff;fontSize=11;fontStyle=1;'
-        xml.append(f'<mxCell id="{cid}" value="{esc(label)}{extra}" style="{style}" '
-                   f'vertex="1" parent="1">'
-                   f'<mxGeometry x="{x - sz//2}" y="{y - sz//2}" width="{sz}" height="{sz}" as="geometry"/></mxCell>')
-        nids[nid] = cid
-        cid += 1
-
-    for e in data["route_edges"]:
-        s, t = e["source"], e["target"]
-        if s in nids and t in nids:
-            xml.append(f'<mxCell id="{cid}" edge="1" source="{nids[s]}" target="{nids[t]}" parent="1" '
-                       f'style="strokeColor=#555566;strokeWidth=2;rounded=1;">'
-                       f'<mxGeometry relative="1" as="geometry"/></mxCell>')
-            cid += 1
-
-    xml.append('</root></mxGraphModel></diagram></mxfile>')
-    with open(output_path, "w") as f:
-        f.write("\n".join(xml))
-    return cid - 2
-
-
 def export_csv(data, prefix):
     """Export network map as CSV files for Visio."""
     nodes_path = f"{prefix}_nodes.csv"
@@ -1994,7 +1939,6 @@ def main():
     parser.add_argument("--trace-workers", type=int, default=20, help="concurrent traceroute threads (default: 20)")
     parser.add_argument("--max-hops", type=int, default=30, help="max hops per traceroute (default: 30)")
     parser.add_argument("--scanner", type=str, default=None, help="override scanner IP (auto-detected by default)")
-    parser.add_argument("--export-drawio", metavar="FILE", help="export draw.io XML file")
     parser.add_argument("--export-csv", metavar="PREFIX", help="export CSV files (PREFIX_nodes.csv, PREFIX_edges.csv)")
     parser.add_argument("-v", "--verbose", action="store_true", help="verbose output")
     parser.add_argument("--debug", action="store_true", help="show network errors and debug info")
@@ -2123,14 +2067,10 @@ def main():
     graph_data = build_graph_data(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags)
     build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags, args.outfile)
 
-    if args.export_drawio or args.export_csv:
+    if args.export_csv:
         vprint("[*] Running ForceAtlas2 layout for export...")
         run_force_layout(graph_data)
         vprint("[+] Layout complete.")
-
-    if args.export_drawio:
-        n = export_drawio(graph_data, args.export_drawio)
-        print(f"[+] draw.io exported: {args.export_drawio} ({n} cells)")
 
     if args.export_csv:
         np, ep = export_csv(graph_data, args.export_csv)
