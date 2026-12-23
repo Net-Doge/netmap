@@ -391,7 +391,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     num_groups = len(supernets)
     num_routers = len(router_set)
     max_subnet_size = max(len(subnets[s]) for s in subnet_list) if subnet_list else 1
-    expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 28
+    expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 16
     outer_radius = max(200, num_groups * expand_footprint, num_routers * 8)
 
     # Compute gateway depth from routes (hop count to reach it)
@@ -542,7 +542,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
 
         host_list = []
         host_color = dim_color(subnet_colors[subnet], 0.55)
-        spacing = max(14, min(28, 10 + len(ips) // 10))
+        spacing = max(8, min(16, 6 + len(ips) // 20))
         rows_total = math.ceil(len(ips) / cols)
         for i, ip in enumerate(ips):
             ports = hosts[ip]
