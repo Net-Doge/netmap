@@ -1247,7 +1247,7 @@ def main():
                         help="allow network connections (DNS, traceroute). Without this flag, no traffic leaves the host.")
     parser.add_argument("--no-dns", action="store_true", help="skip reverse DNS (requires --no-opsec)")
     parser.add_argument("--dns-workers", type=int, default=100, help="concurrent DNS threads (default: 100)")
-    parser.add_argument("--dns-timeout", type=float, default=2, help="DNS timeout per host in seconds (default: 2)")
+    parser.add_argument("--dns-timeout", type=float, default=10, help="DNS timeout per host in seconds (default: 10)")
     parser.add_argument("--dns", action="append", metavar="SERVER_IP",
                         help="DNS server(s) to query (requires --no-opsec). Repeatable.")
     parser.add_argument("--traceroute", action="store_true", help="run traceroute per /24 subnet (requires --no-opsec, needs root)")
