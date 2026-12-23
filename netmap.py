@@ -794,7 +794,6 @@ GW_NODES.forEach(n => {{
     }});
 }});
 
-const routesExpanded = false;
 const midRouters = [];
 ROUTERS.forEach(n => {{
     if (n.routeRole === "mid") {{
@@ -888,7 +887,6 @@ if (Object.keys(SUBNET_ROUTES).length === 0) {{
         }}
     }});
 }}
-}});
 
 function expandSubnet(subnet) {{
     const gwId = "gw:" + subnet;
