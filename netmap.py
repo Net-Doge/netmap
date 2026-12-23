@@ -394,25 +394,54 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 28
     outer_radius = max(200, num_groups * expand_footprint, num_routers * 8)
 
+    # Compute gateway depth from routes (hop count to reach it)
+    gw_depth = {}
+    if routes:
+        for subnet, rdata in routes.items():
+            hops = rdata["hops"]
+            gw_depth[subnet] = len(hops) + 1
+
     gw_positions = {}
-    gi = 0
-    for supernet in sorted(supernets.keys()):
-        subs = supernets[supernet]
-        group_angle = 2 * math.pi * gi / max(num_groups, 1)
-        gcx = outer_radius * math.cos(group_angle)
-        gcy = outer_radius * math.sin(group_angle)
-        if len(subs) == 1:
-            gw_positions[subs[0]] = (gcx, gcy)
-        else:
-            max_in_group = max(len(subnets[s]) for s in subs)
-            group_footprint = math.ceil(math.sqrt(max_in_group)) * 18
-            cluster_radius = max(group_footprint, len(subs) * group_footprint // 2)
-            for si, subnet in enumerate(sorted(subs)):
-                sub_angle = 2 * math.pi * si / len(subs) + group_angle
-                sx = gcx + cluster_radius * math.cos(sub_angle)
-                sy = gcy + cluster_radius * math.sin(sub_angle)
-                gw_positions[subnet] = (sx, sy)
-        gi += 1
+    if routes and gw_depth:
+        # Depth-based layout: Y = depth * spacing, X = spread at that depth
+        depth_spacing = max(80, expand_footprint)
+        depth_groups = defaultdict(list)
+        for supernet in sorted(supernets.keys()):
+            subs = supernets[supernet]
+            avg_depth = sum(gw_depth.get(s, 10) for s in subs) / len(subs)
+            depth_groups[avg_depth].append((supernet, subs))
+
+        for depth_val in sorted(depth_groups.keys()):
+            groups_at_depth = depth_groups[depth_val]
+            y = depth_val * depth_spacing
+            total_at_depth = sum(len(subs) for _, subs in groups_at_depth)
+            x_spacing = max(expand_footprint, 60)
+            total_width = total_at_depth * x_spacing
+            xi = 0
+            for supernet, subs in groups_at_depth:
+                for subnet in sorted(subs):
+                    x = -total_width / 2 + xi * x_spacing + x_spacing / 2
+                    gw_positions[subnet] = (x, y)
+                    xi += 1
+    else:
+        gi = 0
+        for supernet in sorted(supernets.keys()):
+            subs = supernets[supernet]
+            group_angle = 2 * math.pi * gi / max(num_groups, 1)
+            gcx = outer_radius * math.cos(group_angle)
+            gcy = outer_radius * math.sin(group_angle)
+            if len(subs) == 1:
+                gw_positions[subs[0]] = (gcx, gcy)
+            else:
+                max_in_group = max(len(subnets[s]) for s in subs)
+                group_footprint = math.ceil(math.sqrt(max_in_group)) * 18
+                cluster_radius = max(group_footprint, len(subs) * group_footprint // 2)
+                for si, subnet in enumerate(sorted(subs)):
+                    sub_angle = 2 * math.pi * si / len(subs) + group_angle
+                    sx = gcx + cluster_radius * math.cos(sub_angle)
+                    sy = gcy + cluster_radius * math.sin(sub_angle)
+                    gw_positions[subnet] = (sx, sy)
+            gi += 1
 
     gw_nodes = []
     subnet_hosts = {}
@@ -489,13 +518,13 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         for si, sip in enumerate(sorted(scanner_ips)):
             hn = hostnames.get(sip, "")
             label = f"{hn} ({sip})" if hn else sip
-            angle = 2 * math.pi * si / max(len(scanner_ips), 1)
-            spread = 6 if len(scanner_ips) > 1 else 0
+            spread = 40 if len(scanner_ips) > 1 else 0
+            sx = (si - len(scanner_ips) / 2) * spread
             scanner_nodes.append({
                 "id": sip,
                 "label": f"SCANNER: {label}",
-                "x": spread * math.cos(angle),
-                "y": spread * math.sin(angle),
+                "x": sx,
+                "y": 0,
                 "size": 12,
                 "color": "#44ff44",
                 "subnet": subnet_of(sip),
@@ -566,37 +595,41 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         depth_rings[depth].append(rip)
 
     router_positions = {}
-    for depth in sorted(depth_rings.keys()):
-        ring_routers = depth_rings[depth]
-        ring_radius = outer_radius * (0.15 + 0.7 * depth / max(max_depth, 1))
-        for ri, rip in enumerate(sorted(ring_routers, key=lambda r: sorted(router_targets[r]))):
-            targets = router_targets[rip]
-            if targets:
-                target_angles = []
-                for t in targets:
-                    gp = gw_positions.get(t, (0, 0))
-                    target_angles.append(math.atan2(gp[1], gp[0]))
-                avg_angle = math.atan2(
-                    sum(math.sin(a) for a in target_angles) / len(target_angles),
-                    sum(math.cos(a) for a in target_angles) / len(target_angles)
-                )
-                spread = 0.3 / max(depth, 1)
-                ring_count = len([r for r in ring_routers
-                                  if router_targets[r] & targets])
-                offset = (ri - ring_count / 2) * spread
-                angle = avg_angle + offset
-            else:
+    if routes and gw_depth:
+        depth_spacing = max(80, expand_footprint)
+        for depth in sorted(depth_rings.keys()):
+            ring_routers = depth_rings[depth]
+            y = depth * depth_spacing
+            # X: average X of target gateways, spread at same depth
+            sorted_routers = sorted(ring_routers, key=lambda r: sorted(router_targets[r]))
+            for ri, rip in enumerate(sorted_routers):
+                targets = router_targets[rip]
+                if targets:
+                    avg_x = sum(gw_positions.get(t, (0, 0))[0] for t in targets) / len(targets)
+                else:
+                    avg_x = 0
+                x_spread = 40
+                offset = (ri - len(sorted_routers) / 2) * x_spread
+                router_positions[rip] = (avg_x + offset, y)
+    else:
+        for depth in sorted(depth_rings.keys()):
+            ring_routers = depth_rings[depth]
+            ring_radius = outer_radius * (0.15 + 0.7 * depth / max(max_depth, 1))
+            for ri, rip in enumerate(sorted(ring_routers)):
                 angle = 2 * math.pi * ri / max(len(ring_routers), 1)
-            router_positions[rip] = (
-                ring_radius * math.cos(angle),
-                ring_radius * math.sin(angle)
-            )
+                router_positions[rip] = (
+                    ring_radius * math.cos(angle),
+                    ring_radius * math.sin(angle)
+                )
 
     unplaced = router_set - set(router_positions.keys())
     for ri, rip in enumerate(sorted(unplaced)):
-        angle = 2 * math.pi * ri / max(len(unplaced), 1)
-        r = outer_radius * 0.3
-        router_positions[rip] = (r * math.cos(angle), r * math.sin(angle))
+        if routes and gw_depth:
+            router_positions[rip] = (ri * 40 - len(unplaced) * 20, max_depth * max(80, expand_footprint) * 0.5)
+        else:
+            angle = 2 * math.pi * ri / max(len(unplaced), 1)
+            r = outer_radius * 0.3
+            router_positions[rip] = (r * math.cos(angle), r * math.sin(angle))
 
     # Identify last-hop routers — last real (non-???) hop before gateway
     last_hop_set = set()
