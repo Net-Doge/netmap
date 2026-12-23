@@ -392,7 +392,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     num_groups = len(supernets)
     num_routers = len(router_set)
     max_subnet_size = max(len(subnets[s]) for s in subnet_list) if subnet_list else 1
-    expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 16
+    expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 8
     outer_radius = max(200, num_groups * expand_footprint, num_routers * 8)
 
     # Compute gateway depth from routes (hop count to reach it)
@@ -600,7 +600,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
 
         host_list = []
         host_color = dim_color(subnet_colors[subnet], 0.55)
-        spacing = max(5, min(10, 4 + len(ips) // 30))
+        spacing = max(4, min(7, 3 + len(ips) // 40))
         rows_total = math.ceil(len(ips) / cols)
         for i, ip in enumerate(ips):
             ports = hosts[ip]
@@ -1407,9 +1407,9 @@ function expandSupernet(snId) {{
     const maxHostsInSub = Math.max(...subs.map(s => (SUBNET_HOSTS[s] || []).length), 1);
     const hostCols = Math.max(1, Math.ceil(Math.sqrt(maxHostsInSub)));
     const hostRows = Math.ceil(maxHostsInSub / hostCols);
-    const hSpacing = 8;
-    const xSpacing = Math.max(30, hostCols * hSpacing + 15);
-    const ySpacing = Math.max(30, hostRows * hSpacing + 20);
+    const hSpacing = 5;
+    const xSpacing = Math.max(20, hostCols * hSpacing + 10);
+    const ySpacing = Math.max(20, hostRows * hSpacing + 10);
 
     // Group /24s by their last-hop parent
     const hopToSubs = {{}};
@@ -1429,9 +1429,9 @@ function expandSupernet(snId) {{
     const allChildNodes = [];
 
     // Fan layout: hops in a row below supernet, /24s in columns below each hop
-    const hopGap = Math.max(xSpacing, 40);
+    const hopGap = Math.max(xSpacing, 20);
     const totalHopW = (activeHops.length - 1) * hopGap;
-    const hopY = snAttrs.y - 25;
+    const hopY = snAttrs.y - 12;
 
     activeHops.forEach((hop, hi) => {{
         const router = ROUTERS.find(r => r.id === hop);
@@ -1454,14 +1454,14 @@ function expandSupernet(snId) {{
         // /24s in compact grid below this hop
         const mySubs = hopToSubs[hop];
         const subCols = Math.max(1, Math.ceil(Math.sqrt(mySubs.length)));
-        const subTotalW = (subCols - 1) * 15;
+        const subTotalW = (subCols - 1) * 10;
         mySubs.forEach((subnet, si) => {{
             const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
             if (!gwData || graph.hasNode(gwData.id)) return;
             const col = si % subCols;
             const row = Math.floor(si / subCols);
-            const gx = hx - subTotalW / 2 + col * 15;
-            const gy = hopY - 15 - row * 15;
+            const gx = hx - subTotalW / 2 + col * 10;
+            const gy = hopY - 10 - row * 10;
             graph.addNode(gwData.id, {{
                 x: gx, y: gy, size: gwData.size, color: gwData.color,
                 label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
@@ -1477,14 +1477,14 @@ function expandSupernet(snId) {{
     // No-hop /24s directly below supernet
     if (noHopSubs.length > 0) {{
         const nhCols = Math.max(1, Math.ceil(Math.sqrt(noHopSubs.length)));
-        const nhTotalW = (nhCols - 1) * 15;
+        const nhTotalW = (nhCols - 1) * 10;
         noHopSubs.forEach((subnet, si) => {{
             const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
             if (!gwData || graph.hasNode(gwData.id)) return;
             const col = si % nhCols;
             const row = Math.floor(si / nhCols);
-            const gx = snAttrs.x - nhTotalW / 2 + col * 15;
-            const gy = hopY - 15 - row * 15;
+            const gx = snAttrs.x - nhTotalW / 2 + col * 10;
+            const gy = hopY - 10 - row * 10;
             graph.addNode(gwData.id, {{
                 x: gx, y: gy, size: gwData.size, color: gwData.color,
                 label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
