@@ -697,6 +697,9 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         <h3 id="info-ip"></h3>
         <div id="info-hostname" style="color:#8a8aff;font-size:12px;margin-bottom:4px"></div>
         <div class="subnet-tag" id="info-subnet"></div>
+        <div style="margin-top:6px">
+            <input id="info-label" type="text" placeholder="add custom label..." style="width:100%;padding:4px 8px;background:#0a0a14;border:1px solid #2a2a3a;border-radius:4px;color:#e0e0e8;font-family:inherit;font-size:12px;outline:none">
+        </div>
         <div class="ports" id="info-ports" style="margin-top:8px"></div>
         <div id="info-sources" style="color:#888;font-size:11px;margin-top:6px"></div>
     </div>
@@ -908,9 +911,27 @@ sigmaContainer.addEventListener("dblclick", (e) => {{
     }}
 }});
 
+// Custom labels
+const labelsKey = "netmap_labels_" + getLayoutKey();
+let customLabels = {{}};
+try {{ customLabels = JSON.parse(localStorage.getItem(labelsKey)) || {{}}; }} catch(e) {{}}
+function saveLabels() {{ localStorage.setItem(labelsKey, JSON.stringify(customLabels)); }}
+function applyCustomLabel(nodeId) {{
+    if (!graph.hasNode(nodeId)) return;
+    const attrs = graph.getNodeAttributes(nodeId);
+    const cl = customLabels[nodeId];
+    const base = attrs.hostname ? `${{attrs.hostname}} (${{nodeId.replace("gw:","") }})` : nodeId.replace("gw:","");
+    graph.setNodeAttribute(nodeId, "label", cl ? `${{cl}} — ${{base}}` : base);
+}}
+Object.keys(customLabels).forEach(nid => applyCustomLabel(nid));
+
+let selectedNode = null;
+const infoLabel = document.getElementById("info-label");
+
 // Single click = info panel
 renderer.on("clickNode", ({{ node }}) => {{
     if (isDragging) return;
+    selectedNode = node;
     const attrs = graph.getNodeAttributes(node);
     infoIp.textContent = node.startsWith("gw:") ? node.replace("gw:", "") : node;
     const typeLbl = attrs.nodeType === "router" ? " [ROUTER]" : attrs.nodeType === "gateway" ? " [GATEWAY]" : "";
@@ -921,7 +942,18 @@ renderer.on("clickNode", ({{ node }}) => {{
     infoSubnet.style.color = "#000";
     infoPorts.textContent = attrs.ports || "none";
     document.getElementById("info-sources").textContent = attrs.sources ? "scans: " + attrs.sources : "";
+    infoLabel.value = customLabels[node] || "";
     infoDiv.style.display = "block";
+}});
+
+infoLabel.addEventListener("change", () => {{
+    if (!selectedNode) return;
+    const val = infoLabel.value.trim();
+    if (val) {{ customLabels[selectedNode] = val; }}
+    else {{ delete customLabels[selectedNode]; }}
+    saveLabels();
+    applyCustomLabel(selectedNode);
+    renderer.refresh();
 }});
 
 // Drag gateway = move group
@@ -1045,7 +1077,8 @@ searchInput.addEventListener("input", () => {{
         return;
     }}
     graph.forEachNode((node, attrs) => {{
-        const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q);
+        const cl = customLabels[node] || "";
+        const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q) || cl.toLowerCase().includes(q);
         const baseColor = attrs.stale ? "#1a1a2e" : attrs.originalColor;
         graph.setNodeAttribute(node, "color", match ? baseColor : "#222230");
         graph.setNodeAttribute(node, "size", match ? attrs.originalSize : 1);
@@ -1207,7 +1240,8 @@ document.getElementById("btn-layout").onclick = () => {{
 
 document.getElementById("btn-save").onclick = () => {{
     const pos = savePositions();
-    const blob = new Blob([JSON.stringify(pos, null, 2)], {{type: "application/json"}});
+    const data = {{positions: pos, labels: customLabels}};
+    const blob = new Blob([JSON.stringify(data, null, 2)], {{type: "application/json"}});
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "netmap_layout.json";
@@ -1221,6 +1255,7 @@ document.getElementById("btn-load").onclick = () => {{
 
 document.getElementById("btn-clear").onclick = () => {{
     localStorage.removeItem(getLayoutKey());
+    localStorage.removeItem(labelsKey);
     location.reload();
 }};
 
@@ -1230,7 +1265,13 @@ document.getElementById("layout-file").onchange = (ev) => {{
     const reader = new FileReader();
     reader.onload = (e) => {{
         try {{
-            const pos = JSON.parse(e.target.result);
+            const raw = JSON.parse(e.target.result);
+            const pos = raw.positions || raw;
+            if (raw.labels) {{
+                Object.assign(customLabels, raw.labels);
+                saveLabels();
+                Object.keys(raw.labels).forEach(nid => applyCustomLabel(nid));
+            }}
             loadPositions(pos);
             localStorage.setItem(getLayoutKey(), JSON.stringify(pos));
         }} catch(ex) {{ console.error("Bad layout file", ex); }}
