@@ -1222,37 +1222,38 @@ function expandSupernet(snId) {{
     const subs = snAttrs.subnets || [];
     const count = subs.length;
     supernetChildren[snId] = [];
-    const snData = SUPERNET_NODES.find(n => n.id === snId);
-    const rangeStart = snData ? snData.rangeStart : 0;
-    const rangeEnd = snData ? snData.rangeEnd : 0;
+    // Build hop-to-supernets map: which supernets does each hop serve?
+    const hopServes = {{}};
+    Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
+        const snKey = SUBNET_TO_SUPERNET[sn] || null;
+        if (!path) return;
+        path.forEach(hop => {{
+            if (hop.startsWith("gw:") || hop.startsWith("sn:") || hop.startsWith("???:")) return;
+            if (!hopServes[hop]) hopServes[hop] = new Set();
+            hopServes[hop].add(snKey || "gw:" + sn);
+        }});
+    }});
 
-    // Classify each route hop as inside or outside supernet range
-    // For each /24, find: predecessor (last outside hop), internal hops (inside range)
-    const predecessors = new Set();
-    const internalHops = new Set();  // inside range, multiple = possible LB
-    const subPredecessor = {{}};
-    const hopDepths = {{}};  // track hop position per route for LB detection
+    // Hops exclusive to this supernet = internal (belong inside)
+    // Hops shared with other supernets = external (predecessor, stays outside)
+    const snSubSet = new Set(subs);
+    const internalHops = new Set();
+    const hopDepths = {{}};
 
     subs.forEach(subnet => {{
         const path = SUBNET_ROUTES[subnet];
         if (!path || path.length === 0) return;
-        let lastOutside = null;
         path.forEach((hop, idx) => {{
             if (hop.startsWith("gw:") || hop.startsWith("sn:") || hop.startsWith("???:")) return;
-            const ip = hop;
-            const ipInt = ipToInt(ip);
-            if (ipInt >= rangeStart && ipInt <= rangeEnd) {{
+            const serves = hopServes[hop];
+            // Exclusive = only serves subnets in THIS supernet
+            const exclusive = serves && [...serves].every(s => s === snId || snSubSet.has(s.replace("gw:", "")));
+            if (exclusive) {{
                 internalHops.add(hop);
                 if (!hopDepths[hop]) hopDepths[hop] = new Set();
                 hopDepths[hop].add(idx);
-            }} else {{
-                lastOutside = hop;
             }}
         }});
-        if (lastOutside) {{
-            predecessors.add(lastOutside);
-            subPredecessor[subnet] = lastOutside;
-        }}
     }});
 
     // Detect load balancers: multiple internal hops at same depth
