@@ -14,6 +14,7 @@ import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
+import ipaddress
 
 
 def parse_masscan_json(path):
@@ -522,11 +523,16 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     subnet_to_supernet = {}
     for gid, subs in supernets.items():
         if len(subs) > 1:
-            # Name the supernet by range
-            first = subs[0].replace("/24", "")
-            last = subs[-1].replace("/24", "")
+            # Compute CIDR for the supernet
+            first_net = subs[0].replace("/24", "")
             total_hosts = sum(len(subnets[s]) for s in subs)
-            sn_id = f"sn:{first}-{last}"
+            n = len(subs)
+            first_ip = ipaddress.ip_address(first_net)
+            last_net = subs[-1].replace("/24", "")
+            last_ip = ipaddress.ip_address(last_net) + 255
+            nets = list(ipaddress.summarize_address_range(first_ip, last_ip))
+            cidr_label = str(nets[0]) if len(nets) == 1 else f"{nets[0]}+"
+            sn_id = f"sn:{cidr_label}"
             # Position = average of member gateway positions
             xs = [gw_positions.get(s, (0, 0))[0] for s in subs]
             ys = [gw_positions.get(s, (0, 0))[1] for s in subs]
@@ -534,7 +540,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             sy = sum(ys) / len(ys) if ys else 0
             supernet_nodes.append({
                 "id": sn_id,
-                "label": f"{first}-{last} ({total_hosts})",
+                "label": f"{cidr_label} ({total_hosts})",
                 "x": sx,
                 "y": sy,
                 "size": max(8, min(14, 6 + total_hosts // 100)),
