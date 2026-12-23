@@ -428,7 +428,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             "label": f"{subnet} ({host_count})",
             "x": gx,
             "y": gy,
-            "size": max(8, min(14, 6 + host_count // 20)),
+            "size": max(5, min(10, 4 + host_count // 40)),
             "color": subnet_colors[subnet],
             "subnet": subnet,
             "hostname": "",
@@ -446,7 +446,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             port_str = ", ".join(f"{p}/{pr}" for p, pr in sorted(ports))
             hn = hostnames.get(ip, "")
             label = f"{hn} ({ip})" if hn else ip
-            size = max(3, min(7, 3 + len(ports)))
+            size = max(2, min(5, 2 + len(ports)))
             col = i % cols
             row = i // cols
             ox = col * spacing - (cols * spacing) / 2
@@ -496,7 +496,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
                 "label": f"SCANNER: {label}",
                 "x": spread * math.cos(angle),
                 "y": spread * math.sin(angle),
-                "size": 18,
+                "size": 12,
                 "color": "#44ff44",
                 "subnet": subnet_of(sip),
                 "hostname": hn,
@@ -611,7 +611,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         rx, ry = router_positions.get(rip, (0, 0))
         depth = router_depth.get(rip, 0)
         rcolor = "#44ddff" if depth == 1 else "#555566"
-        rsize = 14 if depth == 1 else 8
+        rsize = 10 if depth == 1 else 6
         router_nodes.append({
             "id": rip,
             "label": label,
@@ -895,10 +895,10 @@ const renderer = new Sigma(graph, sigmaContainer, {{
         return res;
     }},
     renderLabels: true,
-    labelRenderedSizeThreshold: 6,
+    labelRenderedSizeThreshold: 4,
     labelColor: {{ color: "#dddddd" }},
     labelFont: "Consolas, Monaco, monospace",
-    labelSize: 12,
+    labelSize: 10,
     minCameraRatio: 0.01,
     maxCameraRatio: 20,
     defaultEdgeColor: "#1e1e28",
@@ -917,13 +917,16 @@ const renderer = new Sigma(graph, sigmaContainer, {{
             context.lineTo(data.x - s, data.y + s);
             context.stroke();
         }}
+        if (data.size < 3) return;
         const size = settings.labelSize;
         const font = settings.labelFont;
         context.font = `${{size}}px ${{font}}`;
         context.fillStyle = settings.labelColor.color || "#dddddd";
         context.textAlign = "center";
         context.textBaseline = "bottom";
-        context.fillText(data.label, data.x, data.y - data.size - 3);
+        let lbl = data.label;
+        if (lbl.length > 30) lbl = lbl.substring(0, 27) + "...";
+        context.fillText(lbl, data.x, data.y - data.size - 3);
     }},
     hoverRenderer: () => {{}},
 }});
