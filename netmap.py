@@ -716,7 +716,7 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         </div>
         <div class="ports" id="info-ports" style="margin-top:8px"></div>
         <div id="info-sources" style="color:#888;font-size:11px;margin-top:6px"></div>
-        <button id="btn-trace" style="margin-top:8px;padding:4px 12px;background:#2a2a4a;border:1px solid #4a4a6a;border-radius:4px;color:#88aaff;cursor:pointer;font-family:inherit;font-size:12px">Trace Route</button>
+        <button id="btn-trace" style="margin-top:8px;padding:4px 12px;background:#2a2a4a;border:1px solid #4a4a6a;border-radius:4px;color:#88aaff;cursor:pointer;font-family:inherit;font-size:12px">Pivot Chain</button>
     </div>
     <div id="legend"></div>
 </div>
@@ -972,91 +972,55 @@ infoLabel.addEventListener("change", () => {{
     renderer.refresh();
 }});
 
-// Trace route highlight
-let traceActive = false;
-let traceNodeA = null;
+// Pivot chain builder
+let chainMode = false;
+let chainNodes = [];
 const btnTrace = document.getElementById("btn-trace");
 
-function getRouteForNode(nodeId) {{
-    const attrs = graph.getNodeAttributes(nodeId);
-    const subnet = attrs.subnet;
-    const route = SUBNET_ROUTES[subnet] || [];
-    return [...route];
-}}
-
-function findRouteBetween(nodeA, nodeB) {{
-    const routeA = getRouteForNode(nodeA);
-    const routeB = getRouteForNode(nodeB);
-    let pathNodes = new Set([nodeA, nodeB]);
-    let pathEdges = new Set();
-    const attrsA = graph.getNodeAttributes(nodeA);
-    const attrsB = graph.getNodeAttributes(nodeB);
-    const gwA = "gw:" + attrsA.subnet;
-    const gwB = "gw:" + attrsB.subnet;
-    if (graph.hasNode(gwA)) pathNodes.add(gwA);
-    if (graph.hasNode(gwB)) pathNodes.add(gwB);
-
-    // Find shared prefix (common hops from scanner outward)
-    let shared = 0;
-    for (let i = 0; i < Math.min(routeA.length, routeB.length); i++) {{
-        if (routeA[i] === routeB[i]) shared = i + 1;
-        else break;
-    }}
-
-    // Path: nodeA -> gwA -> routeA (reversed to shared) -> routeB (from shared) -> gwB -> nodeB
-    const pathA = routeA.slice(0, shared);
-    const branchA = routeA.slice(shared);
-    const branchB = routeB.slice(shared);
-
-    pathA.forEach(h => {{ if (graph.hasNode(h)) pathNodes.add(h); }});
-    branchA.forEach(h => {{ if (graph.hasNode(h)) pathNodes.add(h); }});
-    branchB.forEach(h => {{ if (graph.hasNode(h)) pathNodes.add(h); }});
-
-    // Collect edges along both full routes
-    function addEdgesAlongRoute(route) {{
-        for (let i = 0; i < route.length - 1; i++) {{
-            if (!graph.hasNode(route[i]) || !graph.hasNode(route[i+1])) continue;
-            graph.forEachEdge(route[i], (edge, ea, src, tgt) => {{
-                if ((src === route[i] && tgt === route[i+1]) || (tgt === route[i] && src === route[i+1]))
-                    pathEdges.add(edge);
-            }});
-        }}
-    }}
-    addEdgesAlongRoute(routeA);
-    addEdgesAlongRoute(routeB);
-
-    // gw <-> host edges
-    [{{gw: gwA, host: nodeA}}, {{gw: gwB, host: nodeB}}].forEach(({{gw, host}}) => {{
-        if (graph.hasNode(gw) && graph.hasNode(host) && gw !== host) {{
-            graph.forEachEdge(gw, (edge, ea, src, tgt) => {{
-                if (src === host || tgt === host) pathEdges.add(edge);
-            }});
-        }}
-    }});
-
-    return {{pathNodes, pathEdges}};
-}}
-
-function applyTrace(pathNodes, pathEdges) {{
-    traceActive = true;
-    btnTrace.textContent = "Clear Trace";
-    btnTrace.style.background = "#4a2a2a";
-    btnTrace.style.color = "#ffdd44";
+function renderChain() {{
+    const chainSet = new Set(chainNodes);
     graph.forEachNode((n, a) => {{
-        graph.setNodeAttribute(n, "color", pathNodes.has(n) ? "#ffdd44" : "#1a1a2e");
-        graph.setNodeAttribute(n, "size", pathNodes.has(n) ? a.originalSize * 1.3 : a.originalSize * 0.3);
+        if (chainSet.has(n)) {{
+            const idx = chainNodes.indexOf(n);
+            const col = idx === 0 ? "#44ff44" : idx === chainNodes.length - 1 ? "#ff4444" : "#ffdd44";
+            graph.setNodeAttribute(n, "color", col);
+            graph.setNodeAttribute(n, "size", a.originalSize * 1.5);
+        }} else {{
+            graph.setNodeAttribute(n, "color", "#1a1a2e");
+            graph.setNodeAttribute(n, "size", a.originalSize * 0.3);
+        }}
     }});
     graph.forEachEdge((e, a) => {{
-        graph.setEdgeAttribute(e, "color", pathEdges.has(e) ? "#ffdd44" : "#0a0a14");
-        graph.setEdgeAttribute(e, "size", pathEdges.has(e) ? 3 : 0.1);
+        graph.setEdgeAttribute(e, "color", "#0a0a14");
+        graph.setEdgeAttribute(e, "size", 0.1);
     }});
+    // Draw chain edges
+    for (let i = 0; i < chainNodes.length - 1; i++) {{
+        const a = chainNodes[i], b = chainNodes[i+1];
+        if (!graph.hasNode(a) || !graph.hasNode(b)) continue;
+        let found = false;
+        graph.forEachEdge(a, (edge, ea, src, tgt) => {{
+            if ((src === a && tgt === b) || (tgt === a && src === b)) {{
+                graph.setEdgeAttribute(edge, "color", "#ffdd44");
+                graph.setEdgeAttribute(edge, "size", 3);
+                found = true;
+            }}
+        }});
+        if (!found) {{
+            try {{ graph.addEdge(a, b, {{color: "#ffdd44", size: 3, originalEdgeColor: "#ffdd44", originalEdgeSize: 0.3, chainEdge: true}}); }} catch(ex) {{}}
+        }}
+    }}
     renderer.refresh();
 }}
 
-function clearTrace() {{
-    traceActive = false;
-    traceNodeA = null;
-    btnTrace.textContent = "Trace Route";
+function clearChain() {{
+    // Remove chain-only edges
+    const toRemove = [];
+    graph.forEachEdge((e, a) => {{ if (a.chainEdge) toRemove.push(e); }});
+    toRemove.forEach(e => graph.dropEdge(e));
+    chainMode = false;
+    chainNodes = [];
+    btnTrace.textContent = "Pivot Chain";
     btnTrace.style.background = "#2a2a4a";
     btnTrace.style.color = "#88aaff";
     graph.forEachNode((n, a) => {{
@@ -1072,20 +1036,35 @@ function clearTrace() {{
 }}
 
 btnTrace.onclick = () => {{
-    if (traceActive) {{ clearTrace(); return; }}
-    if (!selectedNode) return;
-    if (!traceNodeA) {{
-        traceNodeA = selectedNode;
-        btnTrace.textContent = "Select 2nd node...";
+    if (chainNodes.length > 0 && !chainMode) {{
+        clearChain();
+        return;
+    }}
+    if (!chainMode) {{
+        chainMode = true;
+        chainNodes = [];
+        btnTrace.textContent = "Click nodes...";
         btnTrace.style.background = "#2a4a2a";
         btnTrace.style.color = "#44ff44";
-        graph.setNodeAttribute(traceNodeA, "color", "#44ff44");
-        renderer.refresh();
     }} else {{
-        const {{pathNodes, pathEdges}} = findRouteBetween(traceNodeA, selectedNode);
-        applyTrace(pathNodes, pathEdges);
+        chainMode = false;
+        btnTrace.textContent = "Clear Chain";
+        btnTrace.style.background = "#4a2a2a";
+        btnTrace.style.color = "#ffdd44";
+        renderChain();
     }}
 }};
+
+// Add to chain on click when in chain mode
+renderer.on("clickNode", ({{ node }}) => {{
+    if (!chainMode || isDragging) return;
+    if (chainNodes.includes(node)) return;
+    chainNodes.push(node);
+    graph.setNodeAttribute(node, "color", chainNodes.length === 1 ? "#44ff44" : "#ffdd44");
+    graph.setNodeAttribute(node, "size", graph.getNodeAttributes(node).originalSize * 1.5);
+    btnTrace.textContent = `${{chainNodes.length}} nodes — click Finish`;
+    renderer.refresh();
+}});
 
 // Drag gateway = move group
 let dragGwStartX = 0, dragGwStartY = 0;
