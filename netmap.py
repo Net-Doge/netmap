@@ -598,13 +598,15 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         r = outer_radius * 0.3
         router_positions[rip] = (r * math.cos(angle), r * math.sin(angle))
 
-    # Identify last-hop routers (directly connected to a gateway)
+    # Identify last-hop routers — last real (non-???) hop before gateway
     last_hop_set = set()
     for subnet, rdata in (routes or {}).items():
         hops = rdata["hops"]
         resolved = [resolve_hop(h) for h in hops]
-        if resolved:
-            last_hop_set.add(resolved[-1])
+        for h in reversed(resolved):
+            if not h.startswith("???:"):
+                last_hop_set.add(h)
+                break
 
     router_nodes = []
     for ri, rip in enumerate(sorted(router_set)):
