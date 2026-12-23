@@ -9,15 +9,25 @@ Feed it one or more scan files and it builds a visual map of every host, grouped
 
 ## Screenshots
 
-| Collapsed View | Expanded Subnet |
-|:-:|:-:|
-| ![collapsed](screenshots/collapsed.png) | ![expanded](screenshots/expanded.png) |
+### Expanded Subnets with Load Balancer
+![expanded](screenshots/EbjPeVhehd.png)
+*Two /24 subnets expanded side by side showing individual hosts, hostnames, and a load balancer node*
 
-| Traceroute Paths | Search Filter |
-|:-:|:-:|
-| ![traceroute](screenshots/traceroute.png) | ![search](screenshots/search.png) |
+### Host Details and Tooltip
+![tooltip](screenshots/htIvEboGhU.png)
+*Click a host to see its IP, hostname, ports, and scan sources. Hover for a quick tooltip.*
 
-> **Add your own screenshots:** save them to the `screenshots/` folder with the names above.
+### Pivot Chain
+![pivot](screenshots/L5j0QvdpPM.png)
+*Select two nodes to trace the shortest path between them. Each hop is numbered and highlighted.*
+
+### Port Search
+![search](screenshots/sYrCxOYRzf.png)
+*Search for `8080/tcp` to find every host with that port open across all subnets*
+
+### Custom Labels
+![labels](screenshots/jWNNwjzRbs.png)
+*Add your own labels to any host for notes, target names, or status*
 
 ## What It Does
 
