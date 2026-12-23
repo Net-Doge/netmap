@@ -1768,29 +1768,7 @@ renderer.on("downNode", ({{ node }}) => {{
     dragMouseStartX = null;
     dragMouseStartY = null;
     dragChildOffsets = [];
-    // If this node is a child of an expanded supernet, drag the supernet instead
-    if (attrs.parentSupernet && expandedSupernets.has(attrs.parentSupernet) && graph.hasNode(attrs.parentSupernet)) {{
-        dragNode = attrs.parentSupernet;
-        const snAttrs = graph.getNodeAttributes(attrs.parentSupernet);
-        dragGwStartX = snAttrs.x;
-        dragGwStartY = snAttrs.y;
-        const children = supernetChildren[attrs.parentSupernet] || [];
-        children.forEach(cid => {{
-            if (graph.hasNode(cid)) {{
-                const ca = graph.getNodeAttributes(cid);
-                dragChildOffsets.push({{id: cid, ox: ca.x - snAttrs.x, oy: ca.y - snAttrs.y}});
-                if (ca.nodeType === "gateway" && expanded.has(ca.subnet)) {{
-                    const hosts = SUBNET_HOSTS[ca.subnet] || [];
-                    hosts.forEach(h => {{
-                        if (graph.hasNode(h.id)) {{
-                            const ha = graph.getNodeAttributes(h.id);
-                            dragChildOffsets.push({{id: h.id, ox: ha.x - snAttrs.x, oy: ha.y - snAttrs.y}});
-                        }}
-                    }});
-                }}
-            }}
-        }});
-    }} else if (attrs.nodeType === "supernet" && expandedSupernets.has(node)) {{
+    if (attrs.nodeType === "supernet" && expandedSupernets.has(node)) {{
         const children = supernetChildren[node] || [];
         children.forEach(cid => {{
             if (graph.hasNode(cid)) {{
