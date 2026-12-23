@@ -974,7 +974,7 @@ renderer.on("clickNode", ({{ node }}) => {{
     if (isDragging) return;
     selectedNode = node;
     const attrs = graph.getNodeAttributes(node);
-    infoIp.textContent = node.startsWith("gw:") ? node.replace("gw:", "") : node;
+    infoIp.textContent = node.startsWith("gw:") ? node.replace("gw:", "") : node.startsWith("???:") ? (attrs.label || "??? (unknown hop)") : node;
     const typeLbl = attrs.nodeType === "router" ? " [ROUTER]" : attrs.nodeType === "gateway" ? " [GATEWAY]" : "";
     infoIp.textContent += typeLbl;
     infoHostname.textContent = attrs.hostname || (attrs.nodeType === "gateway" ? "dbl-click to expand/collapse" : "no PTR record");
@@ -1227,7 +1227,8 @@ renderer.on("enterNode", ({{ node }}) => {{
     const lastSeen = attrs.lastSeen ? `<div style="color:#aaa;font-size:10px">last seen: ${{attrs.lastSeen}}</div>` : "";
     const staleTag = attrs.stale ? `<div style="color:#ff3333;font-size:11px;font-weight:bold">[STALE — not in latest scan]</div>` : "";
     const ntype = attrs.nodeType === "scanner" ? `<div style="color:#44ff44;font-size:11px">[SCANNER]</div>` : attrs.nodeType === "router" && attrs.originalColor === "#44ddff" ? `<div style="color:#44ddff;font-size:11px">[DEFAULT GATEWAY]</div>` : attrs.nodeType === "router" ? `<div style="color:#888;font-size:11px">[ROUTER]</div>` : attrs.nodeType === "gateway" ? `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>` : "";
-    tooltip.innerHTML = `<div class="tt-ip">${{node.startsWith("gw:") ? node.replace("gw:","") : node}}</div>${{ntype}}${{staleTag}}${{hn}}${{lastSeen}}${{ports}}${{src}}`;
+    let dispId = node.startsWith("gw:") ? node.replace("gw:","") : node.startsWith("???:") ? attrs.label || "??? (unknown hop)" : node;
+    tooltip.innerHTML = `<div class="tt-ip">${{dispId}}</div>${{ntype}}${{staleTag}}${{hn}}${{lastSeen}}${{ports}}${{src}}`;
     tooltip.style.display = "block";
     containerEl.style.cursor = "pointer";
 }});
