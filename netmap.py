@@ -554,9 +554,26 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
                 "rangeStart": range_start,
                 "rangeEnd": range_end,
                 "nodeType": "supernet",
+                "subnet_count": n,
             })
             for s in subs:
                 subnet_to_supernet[s] = sn_id
+
+    # Push supernets apart — minimum spacing based on subnet count
+    if len(supernet_nodes) > 1:
+        min_gap = expand_footprint * 3
+        supernet_nodes.sort(key=lambda s: (s["y"], s["x"]))
+        for i in range(1, len(supernet_nodes)):
+            prev = supernet_nodes[i - 1]
+            curr = supernet_nodes[i]
+            dx = curr["x"] - prev["x"]
+            dy = curr["y"] - prev["y"]
+            dist = math.sqrt(dx * dx + dy * dy)
+            if dist < min_gap:
+                push = min_gap - dist
+                angle = math.atan2(dy, dx) if dist > 0 else -math.pi / 2
+                curr["x"] += push * math.cos(angle)
+                curr["y"] += push * math.sin(angle)
 
     gw_nodes = []
     subnet_hosts = {}
@@ -937,8 +954,8 @@ const hopExclusiveToSupernet = {{}};
 (function() {{
     const hopToSns = {{}};
     Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
-        const parentSn = SUBNET_TO_SUPERNET[sn] || null;
-        if (!path || !parentSn) return;
+        const parentSn = SUBNET_TO_SUPERNET[sn] || ("standalone:" + sn);
+        if (!path) return;
         path.forEach(hop => {{
             if (hop.startsWith("gw:") || hop.startsWith("sn:") || hop.startsWith("???:")) return;
             if (!hopToSns[hop]) hopToSns[hop] = new Set();
@@ -1065,16 +1082,29 @@ function rebuildAllRouteEdges() {{
     // Rebuild for every subnet
     Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
         const gwId = "gw:" + sn;
-        const target = graph.hasNode(gwId) ? gwId : (SUBNET_TO_SUPERNET[sn] || gwId);
+        const parentSn = SUBNET_TO_SUPERNET[sn] || null;
+        const target = graph.hasNode(gwId) ? gwId : (parentSn || gwId);
         if (!graph.hasNode(target)) return;
 
         const resolved = [];
+        let passedThroughSupernet = false;
         path.forEach(h => {{
             if (midIds.has(h)) return;
+            // If this hop is exclusive to a supernet and supernet is on graph,
+            // inject supernet node before the first internal hop
+            const excSn = hopExclusiveToSupernet[h];
+            if (excSn && graph.hasNode(excSn) && !passedThroughSupernet) {{
+                resolved.push(excSn);
+                passedThroughSupernet = true;
+            }}
             if (graph.hasNode(h)) {{ resolved.push(h); return; }}
             const r = resolveNode(h);
             if (graph.hasNode(r)) resolved.push(r);
         }});
+        // Ensure supernet is in path if target is a /24 inside it
+        if (parentSn && graph.hasNode(parentSn) && !passedThroughSupernet) {{
+            resolved.push(parentSn);
+        }}
         if (resolved.length === 0 || resolved[resolved.length - 1] !== target) {{
             resolved.push(target);
         }}
@@ -1400,7 +1430,10 @@ function expandSupernet(snId) {{
 
     // Only add internal hops that actually have /24s grouped under them
     const activeHops = Object.keys(hopToSubs);
-    const hopSpacing = xSpacing * 4;
+    // Scale hop spacing by max subs per hop so columns don't overlap
+    const maxSubsPerHop = Math.max(...activeHops.map(h => (hopToSubs[h] || []).length), 1);
+    const subCols4hop = Math.max(1, Math.ceil(Math.sqrt(maxSubsPerHop)));
+    const hopSpacing = Math.max(xSpacing * 4, subCols4hop * xSpacing + 40);
     const totalHopW = (activeHops.length - 1) * hopSpacing;
     let hopY = snAttrs.y - 40;
 
