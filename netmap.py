@@ -1169,14 +1169,17 @@ function expandSupernet(snId) {{
     const snAttrs = graph.getNodeAttributes(snId);
     const subs = snAttrs.subnets || [];
     const count = subs.length;
-    const spacing = 40;
+    const spacing = 30;
+    const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
+    const rows = Math.ceil(count / cols);
+    const totalW = (cols - 1) * spacing;
     subs.forEach((subnet, i) => {{
         const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
         if (!gwData) return;
-        const angle = 2 * Math.PI * i / count;
-        const r = Math.max(spacing, count * spacing / (2 * Math.PI));
-        const gx = snAttrs.x + r * Math.cos(angle);
-        const gy = snAttrs.y + r * Math.sin(angle);
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const gx = snAttrs.x - totalW / 2 + col * spacing;
+        const gy = snAttrs.y + (row + 1) * spacing;
         if (!graph.hasNode(gwData.id)) {{
             graph.addNode(gwData.id, {{
                 x: gx, y: gy, size: gwData.size, color: gwData.color,
@@ -1185,6 +1188,23 @@ function expandSupernet(snId) {{
             }});
         }}
         try {{ graph.addEdge(snId, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
+    }});
+    // Reconnect route edges from supernet to individual /24 gateways
+    graph.forEachEdge(snId, (edge, attrs, source, target) => {{
+        if (attrs.isRoute) {{
+            try {{ graph.dropEdge(edge); }} catch(ex) {{}}
+        }}
+    }});
+    Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
+        const gwId = "gw:" + sn;
+        if (!graph.hasNode(gwId)) return;
+        const visible = path.filter(h => !midIds.has(h)).map(h => graph.hasNode(h) ? h : resolveNode(h));
+        for (let i = 0; i < visible.length - 1; i++) {{
+            if (visible[i] === visible[i+1]) continue;
+            if (graph.hasNode(visible[i]) && graph.hasNode(visible[i+1])) {{
+                try {{ graph.addEdge(visible[i], visible[i+1], {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
+            }}
+        }}
     }});
     expandedSupernets.add(snId);
     renderer.refresh();
@@ -1203,6 +1223,7 @@ function collapseSupernet(snId) {{
         }}
     }});
     expandedSupernets.delete(snId);
+    addCollapsedRouteEdges();
     renderer.refresh();
 }}
 
