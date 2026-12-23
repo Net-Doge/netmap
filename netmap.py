@@ -1377,59 +1377,28 @@ function expandSupernet(snId) {{
         }}
     }});
 
-    // Build internal hop tree: group by depth, lay out as tree below supernet
+    // Place all internal nodes: hops + /24 gateways
+    // Initial positions: fan below supernet, then run mini force sim
     const activeHops = Object.keys(hopToSubs);
-    // Also add internal hops that don't directly have /24s but are on routes
     const allInternal = [...internalHops];
+    const allChildNodes = []; // {{id, x, y}} for force sim
 
-    // Get depth of each internal hop (min depth across routes)
-    const hopMinDepth = {{}};
-    subs.forEach(subnet => {{
-        const path = SUBNET_ROUTES[subnet];
-        if (!path) return;
-        path.forEach((h, idx) => {{
-            if (internalHops.has(h)) {{
-                if (hopMinDepth[h] === undefined || idx < hopMinDepth[h]) hopMinDepth[h] = idx;
-            }}
-        }});
-    }});
-
-    // Sort internal hops by depth
-    allInternal.sort((a, b) => (hopMinDepth[a] || 0) - (hopMinDepth[b] || 0));
-
-    // Place hops in a vertical chain below supernet, spread by depth
-    const depthSpacing = 35;
-    let currentY = snAttrs.y - 30;
-    const hopPositions = {{}};
-    let lastDepth = -1;
-    let xOffset = 0;
-    const hopsAtDepth = {{}};
-    allInternal.forEach(hop => {{
-        const d = hopMinDepth[hop] || 0;
-        if (!hopsAtDepth[d]) hopsAtDepth[d] = [];
-        hopsAtDepth[d].push(hop);
-    }});
-
-    const depths = Object.keys(hopsAtDepth).sort((a, b) => a - b);
-    depths.forEach((d, di) => {{
-        const hops = hopsAtDepth[d];
-        const rowY = snAttrs.y - 30 - di * depthSpacing;
-        const totalW = (hops.length - 1) * 40;
-        hops.forEach((hop, hi) => {{
-            hopPositions[hop] = {{ x: snAttrs.x - totalW / 2 + hi * 40, y: rowY }};
-        }});
-    }});
+    // Initial placement: scatter around supernet
+    const totalNodes = allInternal.length + subs.length;
+    const radius = Math.max(60, Math.sqrt(totalNodes) * 25);
+    let ni = 0;
 
     // Add internal hop nodes
-    const hopWithSubs = new Set(activeHops);
     allInternal.forEach(hop => {{
         const router = ROUTERS.find(r => r.id === hop);
         if (!router || graph.hasNode(hop)) return;
-        const pos = hopPositions[hop] || {{ x: snAttrs.x, y: snAttrs.y - 30 }};
+        const angle = (2 * Math.PI * ni) / Math.max(totalNodes, 1) - Math.PI / 2;
+        const ix = snAttrs.x + Math.cos(angle) * radius * 0.5;
+        const iy = snAttrs.y - 30 + Math.sin(angle) * radius * 0.5;
         const isLb = lbHops.has(hop);
         const lbl = isLb ? `LB: ${{router.label || hop}}` : (router.label || hop);
         graph.addNode(hop, {{
-            x: pos.x, y: pos.y,
+            x: ix, y: iy,
             size: isLb ? 8 : (router.size || 6),
             color: isLb ? "#ffaa44" : (router.color || "#555566"),
             label: lbl, hostname: router.hostname || "", subnet: "", ports: "", port_count: 0,
@@ -1438,75 +1407,124 @@ function expandSupernet(snId) {{
             originalSize: isLb ? 8 : (router.size || 6), parentSupernet: snId
         }});
         supernetChildren[snId].push(hop);
+        allChildNodes.push({{id: hop, x: ix, y: iy}});
+        ni++;
     }});
 
-    // /24 gateways below their last-hop, spread out
-    const maxSubsPerHop = Math.max(...activeHops.map(h => (hopToSubs[h] || []).length), 1);
-    const subCols4hop = Math.max(1, Math.ceil(Math.sqrt(maxSubsPerHop)));
-    const hopSpacing = Math.max(xSpacing * 4, subCols4hop * xSpacing + 40);
-    const lowestHopY = depths.length > 0 ? snAttrs.y - 30 - (depths.length - 1) * depthSpacing : snAttrs.y;
-    const gwBaseY = lowestHopY - 30;
-    const totalHopW = (activeHops.length - 1) * hopSpacing;
-
-    activeHops.forEach((hop, hi) => {{
-        const hx = snAttrs.x - totalHopW / 2 + hi * hopSpacing;
-        const mySubs = hopToSubs[hop];
-        const subCols = Math.max(1, Math.ceil(Math.sqrt(mySubs.length)));
-        const subTotalW = (subCols - 1) * xSpacing;
-        mySubs.forEach((subnet, si) => {{
-            const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
-            if (!gwData) return;
-            const col = si % subCols;
-            const row = Math.floor(si / subCols);
-            const gx = hx - subTotalW / 2 + col * xSpacing;
-            const gy = gwBaseY - (row + 1) * ySpacing;
-            if (!graph.hasNode(gwData.id)) {{
-                graph.addNode(gwData.id, {{
-                    x: gx, y: gy, size: gwData.size, color: gwData.color,
-                    label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
-                    nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
-                    parentSupernet: snId
-                }});
-            }}
-            supernetChildren[snId].push(gwData.id);
+    // Add /24 gateway nodes + edges to their last-hop
+    subs.forEach(subnet => {{
+        const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
+        if (!gwData || graph.hasNode(gwData.id)) return;
+        const angle = (2 * Math.PI * ni) / Math.max(totalNodes, 1) - Math.PI / 2;
+        const gx = snAttrs.x + Math.cos(angle) * radius;
+        const gy = snAttrs.y - 30 + Math.sin(angle) * radius;
+        graph.addNode(gwData.id, {{
+            x: gx, y: gy, size: gwData.size, color: gwData.color,
+            label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
+            nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
+            parentSupernet: snId
+        }});
+        supernetChildren[snId].push(gwData.id);
+        allChildNodes.push({{id: gwData.id, x: gx, y: gy}});
+        ni++;
+        const hop = subLastHop[subnet];
+        if (hop && graph.hasNode(hop)) {{
             try {{ graph.addEdge(hop, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
-        }});
+        }} else {{
+            try {{ graph.addEdge(snId, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
+        }}
     }});
 
-    // /24s with no last-hop go directly below supernet
-    if (noHopSubs.length > 0) {{
-        const nhCols = Math.max(1, Math.ceil(Math.sqrt(noHopSubs.length)));
-        const nhTotalW = (nhCols - 1) * xSpacing;
-        const nhBaseY = activeHops.length > 0 ? hopY - 30 : snAttrs.y;
-        noHopSubs.forEach((subnet, si) => {{
-            const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
-            if (!gwData) return;
-            const col = si % nhCols;
-            const row = Math.floor(si / nhCols);
-            const gx = snAttrs.x - nhTotalW / 2 + col * xSpacing;
-            const gy = nhBaseY - (row + 1) * ySpacing;
-            if (!graph.hasNode(gwData.id)) {{
-                graph.addNode(gwData.id, {{
-                    x: gx, y: gy, size: gwData.size, color: gwData.color,
-                    label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
-                    nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
-                    parentSupernet: snId
-                }});
-            }}
-            supernetChildren[snId].push(gwData.id);
-            try {{ graph.addEdge(snId, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
-        }});
-    }}
-
-    // Rebuild all route edges with new nodes visible
+    // Rebuild route edges so force sim has edges to work with
     rebuildAllRouteEdges();
 
-    // Remove orphaned internal hop nodes (no edges after rebuild)
+    // Remove orphaned internal hop nodes
     [...internalHops].forEach(hop => {{
         if (graph.hasNode(hop) && graph.degree(hop) === 0) {{
             graph.dropNode(hop);
             const idx = supernetChildren[snId].indexOf(hop);
             if (idx >= 0) supernetChildren[snId].splice(idx, 1);
+            const ci = allChildNodes.findIndex(c => c.id === hop);
+            if (ci >= 0) allChildNodes.splice(ci, 1);
+        }}
+    }});
+
+    // Mini force-directed layout on just supernet children
+    // Connected nodes attract, all nodes repel, gravity pulls toward supernet center
+    const childSet = new Set(allChildNodes.map(c => c.id));
+    const positions = {{}};
+    allChildNodes.forEach(c => {{ positions[c.id] = {{x: c.x, y: c.y}}; }});
+
+    // Collect internal edges
+    const internalEdges = [];
+    graph.forEachEdge((e, attrs, src, tgt) => {{
+        if (childSet.has(src) && childSet.has(tgt)) {{
+            internalEdges.push([src, tgt]);
+        }} else if (src === snId && childSet.has(tgt)) {{
+            internalEdges.push([src, tgt]);
+        }} else if (childSet.has(src) && tgt === snId) {{
+            internalEdges.push([src, tgt]);
+        }}
+    }});
+
+    const snPos = {{x: snAttrs.x, y: snAttrs.y}};
+    const springLen = 30;
+    const springK = 0.15;
+    const repK = 800;
+    const gravK = 0.02;
+    const dt = 1.0;
+
+    for (let iter = 0; iter < 80; iter++) {{
+        const forces = {{}};
+        allChildNodes.forEach(c => {{ forces[c.id] = {{fx: 0, fy: 0}}; }});
+
+        // Repulsion between all children
+        for (let i = 0; i < allChildNodes.length; i++) {{
+            for (let j = i + 1; j < allChildNodes.length; j++) {{
+                const a = allChildNodes[i], b = allChildNodes[j];
+                const pa = positions[a.id], pb = positions[b.id];
+                let dx = pa.x - pb.x, dy = pa.y - pb.y;
+                let dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                const f = repK / (dist * dist);
+                const fx = (dx / dist) * f, fy = (dy / dist) * f;
+                forces[a.id].fx += fx; forces[a.id].fy += fy;
+                forces[b.id].fx -= fx; forces[b.id].fy -= fy;
+            }}
+        }}
+
+        // Spring attraction along edges
+        internalEdges.forEach(([src, tgt]) => {{
+            const pa = src === snId ? snPos : positions[src];
+            const pb = tgt === snId ? snPos : positions[tgt];
+            if (!pa || !pb) return;
+            let dx = pb.x - pa.x, dy = pb.y - pa.y;
+            let dist = Math.sqrt(dx * dx + dy * dy) || 1;
+            const f = springK * (dist - springLen);
+            const fx = (dx / dist) * f, fy = (dy / dist) * f;
+            if (src !== snId && forces[src]) {{ forces[src].fx += fx; forces[src].fy += fy; }}
+            if (tgt !== snId && forces[tgt]) {{ forces[tgt].fx -= fx; forces[tgt].fy -= fy; }}
+        }});
+
+        // Gravity toward supernet center
+        allChildNodes.forEach(c => {{
+            const p = positions[c.id];
+            forces[c.id].fx += (snPos.x - p.x) * gravK;
+            forces[c.id].fy += (snPos.y - p.y) * gravK;
+        }});
+
+        // Apply forces
+        allChildNodes.forEach(c => {{
+            const p = positions[c.id], f = forces[c.id];
+            p.x += f.fx * dt;
+            p.y += f.fy * dt;
+        }});
+    }}
+
+    // Apply final positions to graph
+    allChildNodes.forEach(c => {{
+        if (graph.hasNode(c.id)) {{
+            graph.setNodeAttribute(c.id, "x", positions[c.id].x);
+            graph.setNodeAttribute(c.id, "y", positions[c.id].y);
         }}
     }});
 
