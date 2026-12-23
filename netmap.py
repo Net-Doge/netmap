@@ -579,7 +579,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     subnet_hosts = {}
     for subnet in subnet_list:
         ips = sorted(subnets[subnet], key=lambda ip: [int(x) for x in ip.split(".")])
-        cols = max(1, int(math.sqrt(len(ips)) * 1.8))
+        cols = max(1, int(math.sqrt(len(ips)) * 1.2))
         gw_id = f"gw:{subnet}"
         subnet_gw_id[subnet] = gw_id
         gx, gy = gw_positions.get(subnet, (0, 0))
@@ -600,7 +600,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
 
         host_list = []
         host_color = dim_color(subnet_colors[subnet], 0.55)
-        spacing = max(3, min(5, 3 + len(ips) // 80))
+        spacing = 3
         rows_total = math.ceil(len(ips) / cols)
         for i, ip in enumerate(ips):
             ports = hosts[ip]
