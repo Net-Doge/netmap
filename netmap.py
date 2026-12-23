@@ -553,34 +553,35 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     router_positions = {}
     for depth in sorted(depth_rings.keys()):
         ring_routers = depth_rings[depth]
-        ring_radius = outer_radius * (0.15 + 0.7 * depth / max(max_depth, 1))
-        for ri, rip in enumerate(sorted(ring_routers, key=lambda r: sorted(router_targets[r]))):
-            targets = router_targets[rip]
-            if targets:
-                target_angles = []
-                for t in targets:
-                    gp = gw_positions.get(t, (0, 0))
-                    target_angles.append(math.atan2(gp[1], gp[0]))
-                avg_angle = math.atan2(
-                    sum(math.sin(a) for a in target_angles) / len(target_angles),
-                    sum(math.cos(a) for a in target_angles) / len(target_angles)
-                )
-                spread = 0.3 / max(depth, 1)
-                ring_count = len([r for r in ring_routers
-                                  if router_targets[r] & targets])
-                offset = (ri - ring_count / 2) * spread
-                angle = avg_angle + offset
-            else:
-                angle = 2 * math.pi * ri / max(len(ring_routers), 1)
-            router_positions[rip] = (
-                ring_radius * math.cos(angle),
-                ring_radius * math.sin(angle)
+        frac = depth / max(max_depth, 1)
+        ring_radius = outer_radius * (0.35 + 0.55 * frac)
+        by_target = defaultdict(list)
+        for rip in sorted(ring_routers, key=lambda r: sorted(router_targets[r])):
+            key = tuple(sorted(router_targets[rip]))
+            by_target[key].append(rip)
+        for target_key, routers_in_group in by_target.items():
+            targets = set(target_key)
+            target_angles = []
+            for t in targets:
+                gp = gw_positions.get(t, (0, 0))
+                target_angles.append(math.atan2(gp[1], gp[0]))
+            avg_angle = math.atan2(
+                sum(math.sin(a) for a in target_angles) / len(target_angles),
+                sum(math.cos(a) for a in target_angles) / len(target_angles)
             )
+            spread = 0.15
+            for gi, rip in enumerate(routers_in_group):
+                offset = (gi - (len(routers_in_group) - 1) / 2) * spread
+                angle = avg_angle + offset
+                perp = 15 * (gi - (len(routers_in_group) - 1) / 2)
+                rx = ring_radius * math.cos(angle) + perp * math.sin(angle)
+                ry = ring_radius * math.sin(angle) - perp * math.cos(angle)
+                router_positions[rip] = (rx, ry)
 
     unplaced = router_set - set(router_positions.keys())
     for ri, rip in enumerate(sorted(unplaced)):
         angle = 2 * math.pi * ri / max(len(unplaced), 1)
-        r = outer_radius * 0.3
+        r = outer_radius * 0.5
         router_positions[rip] = (r * math.cos(angle), r * math.sin(angle))
 
     router_nodes = []
@@ -684,9 +685,14 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         <button id="btn-layout" class="ctrl-btn" style="width:100%;margin-bottom:4px">Auto Layout</button>
         <button id="btn-save" class="ctrl-btn" style="width:100%;margin-bottom:4px">Save Layout</button>
         <button id="btn-load" class="ctrl-btn" style="width:100%;margin-bottom:4px">Load Layout</button>
-        <button id="btn-clear" class="ctrl-btn" style="width:100%">Clear Layout</button>
+        <button id="btn-clear" class="ctrl-btn" style="width:100%;margin-bottom:4px">Clear Layout</button>
         <input type="file" id="layout-file" style="display:none" accept=".json">
-        <div style="margin-top:6px;border-top:1px solid #3a3a4a;padding-top:6px">
+        <div style="margin-top:6px;border-top:1px solid #3a3a4a;padding-top:6px;margin-bottom:6px">
+            <label style="color:#aaa;font-size:11px;display:block;margin-bottom:3px">Export</label>
+            <button id="btn-export-drawio" class="ctrl-btn" style="width:100%;margin-bottom:4px">Export draw.io</button>
+            <button id="btn-export-csv" class="ctrl-btn" style="width:100%">Export CSV (Visio)</button>
+        </div>
+        <div style="border-top:1px solid #3a3a4a;padding-top:6px">
             <label style="color:#aaa;font-size:11px;display:block;margin-bottom:3px">Last Seen Filter</label>
             <select id="filter-scan" class="ctrl-btn" style="width:100%;background:#1a1a2e;color:#ccc;border:1px solid #3a3a4a;padding:4px">
                 <option value="all">All Hosts</option>
@@ -1392,6 +1398,103 @@ if (savedLayout) {{
 }} else {{
     runForceLayout();
 }}
+
+// === Export: draw.io ===
+function escXml(s) {{ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }}
+
+document.getElementById("btn-export-drawio").onclick = () => {{
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    graph.forEachNode((n, a) => {{
+        if (a.x < minX) minX = a.x;
+        if (a.y < minY) minY = a.y;
+        if (a.x > maxX) maxX = a.x;
+        if (a.y > maxY) maxY = a.y;
+    }});
+    const scale = 8;
+    const pad = 100;
+    const ox = -minX * scale + pad;
+    const oy = -minY * scale + pad;
+
+    const shapeMap = {{
+        gateway: "shape=ellipse;",
+        router: "shape=hexagon;perimeter=hexagonPerimeter2;",
+        scanner: "shape=doubleCircle;",
+        host: "rounded=1;",
+    }};
+
+    let cells = `<mxCell id="0"/><mxCell id="1" parent="0"/>`;
+    let cellId = 2;
+    const nodeIdMap = {{}};
+
+    graph.forEachNode((node, attrs) => {{
+        const cid = "n" + cellId++;
+        nodeIdMap[node] = cid;
+        const x = Math.round(attrs.x * scale + ox);
+        const y = Math.round(attrs.y * scale + oy);
+        const sz = Math.max(Math.round(attrs.originalSize * 3), 20);
+        const shape = shapeMap[attrs.nodeType] || "rounded=1;";
+        const fill = attrs.originalColor || "#555566";
+        const cl = customLabels[node] || "";
+        const lbl = cl ? `${{cl}}\\n${{attrs.label}}` : attrs.label;
+        const portsInfo = attrs.ports ? `\\n${{attrs.ports}}` : "";
+        const style = `${{shape}}whiteSpace=wrap;html=1;fillColor=${{fill}};strokeColor=#333;fontColor=#eee;fontSize=10;`;
+        cells += `<mxCell id="${{cid}}" value="${{escXml(lbl + portsInfo)}}" style="${{escXml(style)}}" vertex="1" parent="1"><mxGeometry x="${{x}}" y="${{y}}" width="${{sz * 2}}" height="${{sz}}" as="geometry"/></mxCell>`;
+    }});
+
+    graph.forEachEdge((edge, attrs, source, target) => {{
+        const cid = "e" + cellId++;
+        const srcId = nodeIdMap[source];
+        const tgtId = nodeIdMap[target];
+        if (!srcId || !tgtId) return;
+        const ecolor = attrs.originalEdgeColor || attrs.color || "#555";
+        const style = `strokeColor=${{ecolor}};endArrow=classic;curved=1;`;
+        cells += `<mxCell id="${{cid}}" style="${{escXml(style)}}" edge="1" source="${{srcId}}" target="${{tgtId}}" parent="1"><mxGeometry relative="1" as="geometry"/></mxCell>`;
+    }});
+
+    const pageW = Math.round((maxX - minX) * scale + pad * 2);
+    const pageH = Math.round((maxY - minY) * scale + pad * 2);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?><mxfile><diagram name="Network Map" id="netmap"><mxGraphModel dx="0" dy="0" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="${{pageW}}" pageHeight="${{pageH}}" background="#0a0a0f"><root>${{cells}}</root></mxGraphModel></diagram></mxfile>`;
+    const blob = new Blob([xml], {{type: "application/xml"}});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "netmap.drawio";
+    a.click();
+}};
+
+// === Export: CSV (Visio) ===
+document.getElementById("btn-export-csv").onclick = () => {{
+    function csvEsc(s) {{ return '"' + String(s).replace(/"/g, '""') + '"'; }}
+    let nodesCSV = "id,label,type,subnet,hostname,ports,x,y,color,custom_label\\n";
+    graph.forEachNode((node, attrs) => {{
+        const cl = customLabels[node] || "";
+        nodesCSV += [
+            csvEsc(node), csvEsc(attrs.label), csvEsc(attrs.nodeType),
+            csvEsc(attrs.subnet), csvEsc(attrs.hostname || ""),
+            csvEsc(attrs.ports || ""),
+            Math.round(attrs.x * 8), Math.round(attrs.y * 8),
+            csvEsc(attrs.originalColor || ""), csvEsc(cl)
+        ].join(",") + "\\n";
+    }});
+
+    let edgesCSV = "source,target,type,color\\n";
+    graph.forEachEdge((edge, attrs, source, target) => {{
+        const etype = (attrs.originalEdgeColor === "#555566") ? "route" : "subnet";
+        edgesCSV += [csvEsc(source), csvEsc(target), csvEsc(etype), csvEsc(attrs.originalEdgeColor || attrs.color || "")].join(",") + "\\n";
+    }});
+
+    const nodesBlob = new Blob([nodesCSV], {{type: "text/csv"}});
+    const edgesBlob = new Blob([edgesCSV], {{type: "text/csv"}});
+    const a1 = document.createElement("a");
+    a1.href = URL.createObjectURL(nodesBlob);
+    a1.download = "netmap_nodes.csv";
+    a1.click();
+    setTimeout(() => {{
+        const a2 = document.createElement("a");
+        a2.href = URL.createObjectURL(edgesBlob);
+        a2.download = "netmap_edges.csv";
+        a2.click();
+    }}, 500);
+}};
 </script>
 </body>
 </html>"""
