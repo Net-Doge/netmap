@@ -378,8 +378,8 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     num_groups = len(supernets)
     num_routers = len(router_set)
     max_subnet_size = max(len(subnets[s]) for s in subnet_list) if subnet_list else 1
-    expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 12
-    outer_radius = max(100, num_groups * 15, num_routers * 4)
+    expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 20
+    outer_radius = max(200, num_groups * expand_footprint, num_routers * 8)
 
     gw_positions = {}
     gi = 0
@@ -1295,12 +1295,12 @@ function loadPositions(pos) {{
 function runForceLayout() {{
     if (typeof ForceAtlas2 !== "undefined") {{
         const settings = ForceAtlas2.inferSettings(graph);
-        settings.gravity = 1;
-        settings.scalingRatio = 50;
+        settings.gravity = 0.3;
+        settings.scalingRatio = 100;
         settings.barnesHutOptimize = true;
         settings.strongGravityMode = false;
-        settings.slowDown = 5;
-        ForceAtlas2.assign(graph, {{settings: settings, iterations: 800}});
+        settings.slowDown = 10;
+        ForceAtlas2.assign(graph, {{settings: settings, iterations: 300}});
     }} else {{
         const nodes = graph.nodes();
         for (let iter = 0; iter < 500; iter++) {{
