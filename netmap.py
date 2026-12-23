@@ -1039,14 +1039,13 @@ function rebuildAllRouteEdges() {{
         const resolved = [];
         let passedThroughSupernet = false;
         path.forEach(h => {{
-            if (midIds.has(h)) return;
-            // If this hop is exclusive to a supernet and supernet is on graph,
-            // inject supernet node before the first internal hop
+            // Check if this hop crosses into exclusive supernet territory
             const excSn = hopExclusiveToSupernet[h];
             if (excSn && graph.hasNode(excSn) && !passedThroughSupernet) {{
                 resolved.push(excSn);
                 passedThroughSupernet = true;
             }}
+            if (midIds.has(h) && !graph.hasNode(h)) return;
             if (graph.hasNode(h)) {{ resolved.push(h); return; }}
             const r = resolveNode(h);
             if (graph.hasNode(r)) resolved.push(r);
@@ -1378,36 +1377,79 @@ function expandSupernet(snId) {{
         }}
     }});
 
-    // Only add internal hops that actually have /24s grouped under them
+    // Build internal hop tree: group by depth, lay out as tree below supernet
     const activeHops = Object.keys(hopToSubs);
-    // Scale hop spacing by max subs per hop so columns don't overlap
+    // Also add internal hops that don't directly have /24s but are on routes
+    const allInternal = [...internalHops];
+
+    // Get depth of each internal hop (min depth across routes)
+    const hopMinDepth = {{}};
+    subs.forEach(subnet => {{
+        const path = SUBNET_ROUTES[subnet];
+        if (!path) return;
+        path.forEach((h, idx) => {{
+            if (internalHops.has(h)) {{
+                if (hopMinDepth[h] === undefined || idx < hopMinDepth[h]) hopMinDepth[h] = idx;
+            }}
+        }});
+    }});
+
+    // Sort internal hops by depth
+    allInternal.sort((a, b) => (hopMinDepth[a] || 0) - (hopMinDepth[b] || 0));
+
+    // Place hops in a vertical chain below supernet, spread by depth
+    const depthSpacing = 35;
+    let currentY = snAttrs.y - 30;
+    const hopPositions = {{}};
+    let lastDepth = -1;
+    let xOffset = 0;
+    const hopsAtDepth = {{}};
+    allInternal.forEach(hop => {{
+        const d = hopMinDepth[hop] || 0;
+        if (!hopsAtDepth[d]) hopsAtDepth[d] = [];
+        hopsAtDepth[d].push(hop);
+    }});
+
+    const depths = Object.keys(hopsAtDepth).sort((a, b) => a - b);
+    depths.forEach((d, di) => {{
+        const hops = hopsAtDepth[d];
+        const rowY = snAttrs.y - 30 - di * depthSpacing;
+        const totalW = (hops.length - 1) * 40;
+        hops.forEach((hop, hi) => {{
+            hopPositions[hop] = {{ x: snAttrs.x - totalW / 2 + hi * 40, y: rowY }};
+        }});
+    }});
+
+    // Add internal hop nodes
+    const hopWithSubs = new Set(activeHops);
+    allInternal.forEach(hop => {{
+        const router = ROUTERS.find(r => r.id === hop);
+        if (!router || graph.hasNode(hop)) return;
+        const pos = hopPositions[hop] || {{ x: snAttrs.x, y: snAttrs.y - 30 }};
+        const isLb = lbHops.has(hop);
+        const lbl = isLb ? `LB: ${{router.label || hop}}` : (router.label || hop);
+        graph.addNode(hop, {{
+            x: pos.x, y: pos.y,
+            size: isLb ? 8 : (router.size || 6),
+            color: isLb ? "#ffaa44" : (router.color || "#555566"),
+            label: lbl, hostname: router.hostname || "", subnet: "", ports: "", port_count: 0,
+            nodeType: isLb ? "loadbalancer" : (router.nodeType || "router"),
+            originalColor: isLb ? "#ffaa44" : (router.color || "#555566"),
+            originalSize: isLb ? 8 : (router.size || 6), parentSupernet: snId
+        }});
+        supernetChildren[snId].push(hop);
+    }});
+
+    // /24 gateways below their last-hop, spread out
     const maxSubsPerHop = Math.max(...activeHops.map(h => (hopToSubs[h] || []).length), 1);
     const subCols4hop = Math.max(1, Math.ceil(Math.sqrt(maxSubsPerHop)));
     const hopSpacing = Math.max(xSpacing * 4, subCols4hop * xSpacing + 40);
+    const lowestHopY = depths.length > 0 ? snAttrs.y - 30 - (depths.length - 1) * depthSpacing : snAttrs.y;
+    const gwBaseY = lowestHopY - 30;
     const totalHopW = (activeHops.length - 1) * hopSpacing;
-    let hopY = snAttrs.y - 40;
 
     activeHops.forEach((hop, hi) => {{
-        const router = ROUTERS.find(r => r.id === hop);
-        if (!router) return;
-        const isLb = lbHops.has(hop);
-        const lbl = isLb ? `LB: ${{router.label || hop}}` : (router.label || hop);
         const hx = snAttrs.x - totalHopW / 2 + hi * hopSpacing;
-        if (!graph.hasNode(hop)) {{
-            graph.addNode(hop, {{
-                x: hx, y: hopY,
-                size: isLb ? 8 : (router.size || 6),
-                color: isLb ? "#ffaa44" : (router.color || "#555566"),
-                label: lbl, hostname: router.hostname || "", subnet: "", ports: "", port_count: 0,
-                nodeType: isLb ? "loadbalancer" : (router.nodeType || "router"),
-                originalColor: isLb ? "#ffaa44" : (router.color || "#555566"),
-                originalSize: isLb ? 8 : (router.size || 6), parentSupernet: snId
-            }});
-        }}
-        supernetChildren[snId].push(hop);
-        try {{ graph.addEdge(snId, hop, {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
-
-        // Place this hop's /24s in a column below it
         const mySubs = hopToSubs[hop];
         const subCols = Math.max(1, Math.ceil(Math.sqrt(mySubs.length)));
         const subTotalW = (subCols - 1) * xSpacing;
@@ -1417,7 +1459,7 @@ function expandSupernet(snId) {{
             const col = si % subCols;
             const row = Math.floor(si / subCols);
             const gx = hx - subTotalW / 2 + col * xSpacing;
-            const gy = hopY - 30 - (row + 1) * ySpacing;
+            const gy = gwBaseY - (row + 1) * ySpacing;
             if (!graph.hasNode(gwData.id)) {{
                 graph.addNode(gwData.id, {{
                     x: gx, y: gy, size: gwData.size, color: gwData.color,
