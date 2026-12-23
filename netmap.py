@@ -752,8 +752,8 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
 #search:focus {{ border-color: #5a5aff; }}
 #stats {{ color: #888; font-size: 12px; margin-bottom: 10px; line-height: 1.6; }}
 #stats span {{ color: #aaa; font-weight: bold; }}
-#info {{ display: none; background: #161620; border-radius: 5px; padding: 10px; margin-top: 8px; }}
-#info h3 {{ color: #7a7aff; margin-bottom: 6px; font-size: 14px; }}
+#info {{ display: none; background: #161620; border-radius: 5px; padding: 10px; margin-top: 8px; overflow-wrap: break-word; word-break: break-word; }}
+#info h3 {{ color: #7a7aff; margin-bottom: 6px; font-size: 14px; overflow-wrap: break-word; word-break: break-word; }}
 #info .ports {{ color: #aaa; font-size: 12px; line-height: 1.5; word-break: break-all; }}
 #info .subnet-tag {{ display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 11px; margin-top: 4px; }}
 #legend {{ margin-top: 10px; max-height: 200px; overflow-y: auto; }}
