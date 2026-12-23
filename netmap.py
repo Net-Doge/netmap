@@ -932,10 +932,33 @@ GW_NODES.forEach(n => {{
     }});
 }});
 
+// Build hop exclusivity map: which supernets does each router serve?
+const hopExclusiveToSupernet = {{}};
+(function() {{
+    const hopToSns = {{}};
+    Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
+        const parentSn = SUBNET_TO_SUPERNET[sn] || null;
+        if (!path || !parentSn) return;
+        path.forEach(hop => {{
+            if (hop.startsWith("gw:") || hop.startsWith("sn:") || hop.startsWith("???:")) return;
+            if (!hopToSns[hop]) hopToSns[hop] = new Set();
+            hopToSns[hop].add(parentSn);
+        }});
+    }});
+    Object.entries(hopToSns).forEach(([hop, sns]) => {{
+        if (sns.size === 1) hopExclusiveToSupernet[hop] = [...sns][0];
+    }});
+}})();
+
 const midRouters = [];
+const deferredRouters = [];  // exclusive to a supernet, added on expand
 ROUTERS.forEach(n => {{
     if (n.routeRole === "mid") {{
         midRouters.push(n);
+        return;
+    }}
+    if (hopExclusiveToSupernet[n.id]) {{
+        deferredRouters.push(n);
         return;
     }}
     if (!graph.hasNode(n.id)) {{
@@ -961,16 +984,19 @@ SCANNERS.forEach(sc => {{
 
 // Build collapsed route edges (skip mid-hop routers, remap hidden gateways to supernet)
 const midIds = new Set(midRouters.map(r => r.id));
+const deferredIds = new Set(deferredRouters.map(r => r.id));
 function resolveNode(nodeId) {{
     if (graph.hasNode(nodeId)) return nodeId;
     // If it's a gateway hidden in a supernet, resolve to supernet
     const sn = nodeId.replace("gw:", "");
     if (SUBNET_TO_SUPERNET[sn]) return SUBNET_TO_SUPERNET[sn];
+    // If it's a deferred router exclusive to a supernet, resolve to that supernet
+    if (hopExclusiveToSupernet[nodeId]) return hopExclusiveToSupernet[nodeId];
     return nodeId;
 }}
 function addCollapsedRouteEdges() {{
     Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
-        const visible = path.filter(h => !midIds.has(h)).map(resolveNode);
+        const visible = path.filter(h => !midIds.has(h) && !deferredIds.has(h)).map(resolveNode);
         for (let i = 0; i < visible.length - 1; i++) {{
             if (visible[i] === visible[i+1]) continue;
             if (graph.hasNode(visible[i]) && graph.hasNode(visible[i+1])) {{
