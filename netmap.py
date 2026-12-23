@@ -551,36 +551,100 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         depth_rings[depth].append(rip)
 
     router_positions = {}
-    subnet_route_chains = defaultdict(list)
+
+    all_chains = []
     if routes:
         for subnet, rdata in routes.items():
             hops = rdata["hops"]
             chain = [h for h in hops if h in router_set]
-            subnet_route_chains[subnet] = chain
+            if chain:
+                all_chains.append(chain)
 
-    placed_at = defaultdict(list)
-    for rip in sorted(router_set):
-        targets = router_targets.get(rip, set())
-        depth = router_depth.get(rip, 1)
-        frac = (depth / max(max_depth, 1)) * 0.75 + 0.15
-        if targets:
-            tgx = sum(gw_positions.get(t, (0,0))[0] for t in targets) / len(targets)
-            tgy = sum(gw_positions.get(t, (0,0))[1] for t in targets) / len(targets)
-        else:
-            tgx, tgy = 0, 0
-        rx = tgx * frac
-        ry = tgy * frac
-        pos_key = (round(rx / 20), round(ry / 20))
-        idx = len(placed_at[pos_key])
-        placed_at[pos_key].append(rip)
-        angle_to_target = math.atan2(tgy, tgx)
-        perp_offset = (idx - 0) * 25
-        if idx > 0:
-            side = 1 if idx % 2 == 1 else -1
-            perp_offset = ((idx + 1) // 2) * 25 * side
-        rx += perp_offset * math.sin(angle_to_target)
-        ry -= perp_offset * math.cos(angle_to_target)
-        router_positions[rip] = (rx, ry)
+    if all_chains:
+        trie = {}
+        for chain in all_chains:
+            node = trie
+            for hop in chain:
+                if hop not in node:
+                    node[hop] = {}
+                node = node[hop]
+
+        branches = []
+        def walk_trie(node, path, depth):
+            children = list(node.keys())
+            if not children:
+                branches.append(list(path))
+                return
+            if len(children) == 1:
+                path.append(children[0])
+                walk_trie(node[children[0]], path, depth + 1)
+            else:
+                branches.append(list(path))
+                for c in children:
+                    walk_trie(node[c], [c], depth + 1)
+        first_keys = list(trie.keys())
+        for k in first_keys:
+            walk_trie(trie[k], [k], 0)
+
+        trunk = []
+        if all_chains:
+            ref = all_chains[0]
+            for i, hop in enumerate(ref):
+                if all(len(c) > i and c[i] == hop for c in all_chains):
+                    trunk.append(hop)
+                else:
+                    break
+
+        trunk_angle = math.pi / 2
+        gw_angles = []
+        for s, pos in gw_positions.items():
+            gw_angles.append(math.atan2(pos[1], pos[0]))
+        if gw_angles:
+            avg = math.atan2(
+                sum(math.sin(a) for a in gw_angles),
+                sum(math.cos(a) for a in gw_angles)
+            )
+            trunk_angle = avg + math.pi
+
+        spacing = outer_radius * 0.6 / max(len(trunk), 1)
+        for di, hop in enumerate(trunk):
+            dist = 30 + (di + 1) * spacing
+            router_positions[hop] = (
+                dist * math.cos(trunk_angle),
+                dist * math.sin(trunk_angle)
+            )
+
+        remaining = sorted(router_set - set(trunk))
+        if remaining:
+            by_target_count = defaultdict(list)
+            for rip in remaining:
+                n_targets = len(router_targets.get(rip, set()))
+                by_target_count[n_targets].append(rip)
+
+            trunk_end = router_positions[trunk[-1]] if trunk else (0, 0)
+            fan_start = len(trunk)
+            fan_routers = remaining
+            n_fan = len(fan_routers)
+            fan_spread = min(math.pi * 0.8, n_fan * 0.15)
+            for fi, rip in enumerate(fan_routers):
+                targets = router_targets.get(rip, set())
+                if len(targets) == 1:
+                    t = list(targets)[0]
+                    gp = gw_positions.get(t, (0,0))
+                    tgt_angle = math.atan2(gp[1] - trunk_end[1], gp[0] - trunk_end[0])
+                else:
+                    tgt_angle = trunk_angle + (fi - n_fan / 2) * 0.2
+
+                depth = router_depth.get(rip, fan_start + 1)
+                dist_from_trunk = 30 + (depth - len(trunk)) * 25
+                rx = trunk_end[0] + dist_from_trunk * math.cos(tgt_angle)
+                ry = trunk_end[1] + dist_from_trunk * math.sin(tgt_angle)
+                router_positions[rip] = (rx, ry)
+    else:
+        for ri, rip in enumerate(sorted(router_set)):
+            angle = 2 * math.pi * ri / max(len(router_set), 1)
+            r = outer_radius * 0.5
+            router_positions[rip] = (r * math.cos(angle), r * math.sin(angle))
 
     unplaced = router_set - set(router_positions.keys())
     for ri, rip in enumerate(sorted(unplaced)):
