@@ -216,13 +216,24 @@ def trace_host(ip, timeout=2, max_hops=30, source=None):
         result = subprocess.run(
             cmd, capture_output=True, text=True, timeout=max_hops * timeout + 10
         )
-        hops = []
+        raw = []
         for i, line in enumerate(result.stdout.strip().split("\n")[1:]):
             m = re.search(r"(\d+\.\d+\.\d+\.\d+)", line)
-            if m:
-                hops.append(m.group(1))
+            raw.append(m.group(1) if m else None)
+        hops = []
+        i = 0
+        while i < len(raw):
+            if raw[i] is not None:
+                hops.append(raw[i])
+                i += 1
             else:
-                hops.append(f"???:hop{i+1}:{ip}")
+                start = i
+                while i < len(raw) and raw[i] is None:
+                    i += 1
+                if i - start == 1:
+                    hops.append(f"???:hop{start+1}:{ip}")
+                else:
+                    hops.append(f"???:hops{start+1}-{i}:{ip}")
         return ip, hops
     except (subprocess.TimeoutExpired, FileNotFoundError, Exception):
         return ip, []
@@ -591,8 +602,8 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     for ri, rip in enumerate(sorted(router_set)):
         hn = hostnames.get(rip, "")
         if rip.startswith("???:"):
-            hop_num = rip.split(":")[1]
-            label = f"??? ({hop_num})"
+            hop_part = rip.split(":")[1]
+            label = f"??? ({hop_part})"
         elif hn:
             label = f"{hn} ({rip})"
         else:
