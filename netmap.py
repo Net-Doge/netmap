@@ -1211,19 +1211,26 @@ function expandSupernet(snId) {{
     const count = subs.length;
     supernetChildren[snId] = [];
 
-    // Find the single last-hop router for this supernet
-    let lastHopId = null;
-    for (const subnet of subs) {{
+    // Find per-/24 last-hop routers
+    const subLastHops = {{}};
+    subs.forEach(subnet => {{
         const path = SUBNET_ROUTES[subnet];
-        if (!path || path.length === 0) continue;
+        if (!path || path.length === 0) return;
         for (let j = path.length - 1; j >= 0; j--) {{
             if (!path[j].startsWith("gw:") && !path[j].startsWith("sn:") && !path[j].startsWith("???:")) {{
-                lastHopId = path[j];
+                subLastHops[subnet] = path[j];
                 break;
             }}
         }}
-        if (lastHopId) break;
-    }}
+    }});
+
+    // Group by last-hop
+    const hopGroups = {{}};
+    subs.forEach(subnet => {{
+        const hop = subLastHops[subnet] || "__direct__";
+        if (!hopGroups[hop]) hopGroups[hop] = [];
+        hopGroups[hop].push(subnet);
+    }});
 
     const maxHostsInSub = Math.max(...subs.map(s => (SUBNET_HOSTS[s] || []).length), 1);
     const hostCols = Math.max(1, Math.ceil(Math.sqrt(maxHostsInSub)));
@@ -1231,47 +1238,59 @@ function expandSupernet(snId) {{
     const hSpacing = 12;
     const xSpacing = Math.max(50, hostCols * hSpacing + 30);
     const ySpacing = Math.max(50, hostRows * hSpacing + 40);
+    const hopSpacing = 30;
 
-    // Place last-hop router between supernet and /24s
-    let hopY = snAttrs.y - 30;
-    if (lastHopId) {{
-        const router = ROUTERS.find(r => r.id === lastHopId);
-        if (router && !graph.hasNode(lastHopId)) {{
-            graph.addNode(lastHopId, {{
-                x: snAttrs.x, y: hopY, size: router.size || 6,
-                color: router.color || "#555566", label: router.label || lastHopId,
-                hostname: router.hostname || "", subnet: "", ports: "", port_count: 0,
-                nodeType: router.nodeType || "router", originalColor: router.color || "#555566",
-                originalSize: router.size || 6, parentSupernet: snId
-            }});
-            supernetChildren[snId].push(lastHopId);
+    // Layout: supernet → per-group last-hop → /24 gateways
+    const groupKeys = Object.keys(hopGroups);
+    const totalGroupW = (groupKeys.length - 1) * xSpacing * 2;
+    let groupX = snAttrs.x - totalGroupW / 2;
+
+    groupKeys.forEach(hopKey => {{
+        const groupSubs = hopGroups[hopKey];
+        const groupCols = Math.max(1, Math.ceil(Math.sqrt(groupSubs.length)));
+        const groupW = (groupCols - 1) * xSpacing;
+        const hopX = groupX + groupW / 2;
+        const hopY = snAttrs.y - hopSpacing;
+        let connectTo = snId;
+
+        // Place last-hop router node if real
+        if (hopKey !== "__direct__") {{
+            const router = ROUTERS.find(r => r.id === hopKey);
+            if (router && !graph.hasNode(hopKey)) {{
+                graph.addNode(hopKey, {{
+                    x: hopX, y: hopY, size: router.size || 6,
+                    color: router.color || "#555566", label: router.label || hopKey,
+                    hostname: router.hostname || "", subnet: "", ports: "", port_count: 0,
+                    nodeType: router.nodeType || "router", originalColor: router.color || "#555566",
+                    originalSize: router.size || 6, parentSupernet: snId
+                }});
+                supernetChildren[snId].push(hopKey);
+            }}
+            try {{ graph.addEdge(snId, hopKey, {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
+            connectTo = hopKey;
         }}
-        try {{ graph.addEdge(snId, lastHopId, {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
-    }}
 
-    // /24 gateways fan below last-hop (or supernet if no hop)
-    const parentNode = lastHopId || snId;
-    const parentY = lastHopId ? hopY : snAttrs.y;
-    const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
-    const totalW = (cols - 1) * xSpacing;
-
-    subs.forEach((subnet, i) => {{
-        const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
-        if (!gwData) return;
-        const col = i % cols;
-        const row = Math.floor(i / cols);
-        const gx = snAttrs.x - totalW / 2 + col * xSpacing;
-        const gy = parentY - (row + 1) * ySpacing;
-        if (!graph.hasNode(gwData.id)) {{
-            graph.addNode(gwData.id, {{
-                x: gx, y: gy, size: gwData.size, color: gwData.color,
-                label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
-                nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
-                parentSupernet: snId
-            }});
-        }}
-        supernetChildren[snId].push(gwData.id);
-        try {{ graph.addEdge(parentNode, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
+        // /24s fan below their last-hop
+        const baseY = hopKey !== "__direct__" ? hopY : snAttrs.y;
+        groupSubs.forEach((subnet, i) => {{
+            const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
+            if (!gwData) return;
+            const col = i % groupCols;
+            const row = Math.floor(i / groupCols);
+            const gx = groupX + col * xSpacing;
+            const gy = baseY - (row + 1) * ySpacing;
+            if (!graph.hasNode(gwData.id)) {{
+                graph.addNode(gwData.id, {{
+                    x: gx, y: gy, size: gwData.size, color: gwData.color,
+                    label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
+                    nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
+                    parentSupernet: snId
+                }});
+            }}
+            supernetChildren[snId].push(gwData.id);
+            try {{ graph.addEdge(connectTo, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
+        }});
+        groupX += groupCols * xSpacing + xSpacing;
     }});
 
     // Reconnect route edges to individual gateways
