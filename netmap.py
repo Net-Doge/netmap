@@ -551,32 +551,36 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         depth_rings[depth].append(rip)
 
     router_positions = {}
-    for depth in sorted(depth_rings.keys()):
-        ring_routers = depth_rings[depth]
-        frac = depth / max(max_depth, 1)
-        ring_radius = outer_radius * (0.35 + 0.55 * frac)
-        by_target = defaultdict(list)
-        for rip in sorted(ring_routers, key=lambda r: sorted(router_targets[r])):
-            key = tuple(sorted(router_targets[rip]))
-            by_target[key].append(rip)
-        for target_key, routers_in_group in by_target.items():
-            targets = set(target_key)
-            target_angles = []
-            for t in targets:
-                gp = gw_positions.get(t, (0, 0))
-                target_angles.append(math.atan2(gp[1], gp[0]))
-            avg_angle = math.atan2(
-                sum(math.sin(a) for a in target_angles) / len(target_angles),
-                sum(math.cos(a) for a in target_angles) / len(target_angles)
-            )
-            spread = 0.15
-            for gi, rip in enumerate(routers_in_group):
-                offset = (gi - (len(routers_in_group) - 1) / 2) * spread
-                angle = avg_angle + offset
-                perp = 15 * (gi - (len(routers_in_group) - 1) / 2)
-                rx = ring_radius * math.cos(angle) + perp * math.sin(angle)
-                ry = ring_radius * math.sin(angle) - perp * math.cos(angle)
-                router_positions[rip] = (rx, ry)
+    subnet_route_chains = defaultdict(list)
+    if routes:
+        for subnet, rdata in routes.items():
+            hops = rdata["hops"]
+            chain = [h for h in hops if h in router_set]
+            subnet_route_chains[subnet] = chain
+
+    placed_at = defaultdict(list)
+    for rip in sorted(router_set):
+        targets = router_targets.get(rip, set())
+        depth = router_depth.get(rip, 1)
+        frac = (depth / max(max_depth, 1)) * 0.75 + 0.15
+        if targets:
+            tgx = sum(gw_positions.get(t, (0,0))[0] for t in targets) / len(targets)
+            tgy = sum(gw_positions.get(t, (0,0))[1] for t in targets) / len(targets)
+        else:
+            tgx, tgy = 0, 0
+        rx = tgx * frac
+        ry = tgy * frac
+        pos_key = (round(rx / 20), round(ry / 20))
+        idx = len(placed_at[pos_key])
+        placed_at[pos_key].append(rip)
+        angle_to_target = math.atan2(tgy, tgx)
+        perp_offset = (idx - 0) * 25
+        if idx > 0:
+            side = 1 if idx % 2 == 1 else -1
+            perp_offset = ((idx + 1) // 2) * 25 * side
+        rx += perp_offset * math.sin(angle_to_target)
+        ry -= perp_offset * math.cos(angle_to_target)
+        router_positions[rip] = (rx, ry)
 
     unplaced = router_set - set(router_positions.keys())
     for ri, rip in enumerate(sorted(unplaced)):
