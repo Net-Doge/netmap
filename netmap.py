@@ -1708,15 +1708,16 @@ document.getElementById("btn-export-drawio").onclick = () => {{
 
 
 // Auto-load saved layout or run force layout
+const hasRoutes = ROUTERS.length > 0;
 const savedLayout = localStorage.getItem(getLayoutKey());
 if (savedLayout) {{
     try {{
         loadPositions(JSON.parse(savedLayout));
     }} catch(ex) {{
-        runForceLayout();
+        if (!hasRoutes) runForceLayout();
     }}
 }} else {{
-    runForceLayout();
+    if (!hasRoutes) runForceLayout();
 }}
 </script>
 </body>
