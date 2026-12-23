@@ -1243,16 +1243,36 @@ def main():
     parser = argparse.ArgumentParser(description="masscan/nmap → interactive network map")
     parser.add_argument("infile", nargs="+", help="masscan/nmap JSON or XML output file(s)")
     parser.add_argument("-o", "--outfile", default="netmap.html", help="output HTML (default: netmap.html)")
-    parser.add_argument("--no-dns", action="store_true", help="skip reverse DNS resolution")
+    parser.add_argument("--no-opsec", action="store_true",
+                        help="allow network connections (DNS, traceroute). Without this flag, no traffic leaves the host.")
+    parser.add_argument("--no-dns", action="store_true", help="skip reverse DNS (requires --no-opsec)")
     parser.add_argument("--dns-workers", type=int, default=100, help="concurrent DNS threads (default: 100)")
     parser.add_argument("--dns-timeout", type=float, default=2, help="DNS timeout per host in seconds (default: 2)")
     parser.add_argument("--dns", action="append", metavar="SERVER_IP",
-                        help="DNS server(s) to use, auto-mapped to NICs via routing table. Repeatable.")
-    parser.add_argument("--traceroute", action="store_true", help="run traceroute per /24 subnet (needs root)")
+                        help="DNS server(s) to query (requires --no-opsec). Repeatable.")
+    parser.add_argument("--traceroute", action="store_true", help="run traceroute per /24 subnet (requires --no-opsec, needs root)")
     parser.add_argument("--trace-workers", type=int, default=20, help="concurrent traceroute threads (default: 20)")
     parser.add_argument("--max-hops", type=int, default=30, help="max hops per traceroute (default: 30)")
     parser.add_argument("--scanner", type=str, default=None, help="override scanner IP (auto-detected by default)")
     args = parser.parse_args()
+
+    net_flags = []
+    if args.traceroute:
+        net_flags.append("--traceroute")
+    if args.dns:
+        net_flags.append("--dns")
+    if not args.no_dns and not args.no_opsec:
+        pass
+    if net_flags and not args.no_opsec:
+        sys.exit(f"[!] OPSEC: {', '.join(net_flags)} requires --no-opsec to send network traffic. "
+                 f"Run without network flags for offline-only map, or add --no-opsec to allow connections.")
+
+    if args.no_opsec:
+        print("[!] OPSEC OFF — network connections enabled (DNS, traceroute)")
+    else:
+        print("[+] OPSEC ON — offline only, no network traffic")
+        args.no_dns = True
+        args.traceroute = False
 
     hosts = {}
     host_sources = defaultdict(set)
