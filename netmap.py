@@ -358,7 +358,9 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
 
     num_groups = len(supernets)
     num_routers = len(router_set)
-    outer_radius = max(120, num_groups * 30, num_routers * 5)
+    max_subnet_size = max(len(subnets[s]) for s in subnet_list) if subnet_list else 1
+    expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 18
+    outer_radius = max(200, num_groups * expand_footprint, num_routers * 8)
 
     gw_positions = {}
     gi = 0
@@ -370,7 +372,9 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         if len(subs) == 1:
             gw_positions[subs[0]] = (gcx, gcy)
         else:
-            cluster_radius = max(12, len(subs) * 6)
+            max_in_group = max(len(subnets[s]) for s in subs)
+            group_footprint = math.ceil(math.sqrt(max_in_group)) * 18
+            cluster_radius = max(group_footprint, len(subs) * group_footprint // 2)
             for si, subnet in enumerate(sorted(subs)):
                 sub_angle = 2 * math.pi * si / len(subs) + group_angle
                 sx = gcx + cluster_radius * math.cos(sub_angle)
