@@ -1385,57 +1385,105 @@ function expandSupernet(snId) {{
     const xSpacing = Math.max(50, hostCols * hSpacing + 30);
     const ySpacing = Math.max(50, hostRows * hSpacing + 40);
 
-    // Place internal hops (inside supernet range) as a row below supernet
-    let hopY = snAttrs.y - 25;
-    const internalList = [...internalHops];
-    const internalTotalW = (internalList.length - 1) * 30;
-    internalList.forEach((hop, i) => {{
+    // Group /24s by their last-hop parent
+    const hopToSubs = {{}};
+    const noHopSubs = [];
+    subs.forEach(subnet => {{
+        const hop = subLastHop[subnet];
+        if (hop) {{
+            if (!hopToSubs[hop]) hopToSubs[hop] = [];
+            hopToSubs[hop].push(subnet);
+        }} else {{
+            noHopSubs.push(subnet);
+        }}
+    }});
+
+    // Only add internal hops that actually have /24s grouped under them
+    const activeHops = Object.keys(hopToSubs);
+    const hopSpacing = xSpacing * 4;
+    const totalHopW = (activeHops.length - 1) * hopSpacing;
+    let hopY = snAttrs.y - 40;
+
+    activeHops.forEach((hop, hi) => {{
         const router = ROUTERS.find(r => r.id === hop);
-        if (!router || graph.hasNode(hop)) return;
+        if (!router) return;
         const isLb = lbHops.has(hop);
         const lbl = isLb ? `LB: ${{router.label || hop}}` : (router.label || hop);
-        graph.addNode(hop, {{
-            x: snAttrs.x - internalTotalW / 2 + i * 30, y: hopY,
-            size: isLb ? 8 : (router.size || 6),
-            color: isLb ? "#ffaa44" : (router.color || "#555566"),
-            label: lbl, hostname: router.hostname || "", subnet: "", ports: "", port_count: 0,
-            nodeType: isLb ? "loadbalancer" : (router.nodeType || "router"),
-            originalColor: isLb ? "#ffaa44" : (router.color || "#555566"),
-            originalSize: isLb ? 8 : (router.size || 6), parentSupernet: snId
-        }});
-        supernetChildren[snId].push(hop);
-        try {{ graph.addEdge(snId, hop, {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
-    }});
-
-    // /24 gateways fan below internal hops
-    const gwBaseY = internalList.length > 0 ? hopY - 15 : snAttrs.y;
-    const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
-    const totalW = (cols - 1) * xSpacing;
-
-    subs.forEach((subnet, i) => {{
-        const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
-        if (!gwData) return;
-        const col = i % cols;
-        const row = Math.floor(i / cols);
-        const gx = snAttrs.x - totalW / 2 + col * xSpacing;
-        const gy = gwBaseY - (row + 1) * ySpacing;
-        if (!graph.hasNode(gwData.id)) {{
-            graph.addNode(gwData.id, {{
-                x: gx, y: gy, size: gwData.size, color: gwData.color,
-                label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
-                nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
-                parentSupernet: snId
+        const hx = snAttrs.x - totalHopW / 2 + hi * hopSpacing;
+        if (!graph.hasNode(hop)) {{
+            graph.addNode(hop, {{
+                x: hx, y: hopY,
+                size: isLb ? 8 : (router.size || 6),
+                color: isLb ? "#ffaa44" : (router.color || "#555566"),
+                label: lbl, hostname: router.hostname || "", subnet: "", ports: "", port_count: 0,
+                nodeType: isLb ? "loadbalancer" : (router.nodeType || "router"),
+                originalColor: isLb ? "#ffaa44" : (router.color || "#555566"),
+                originalSize: isLb ? 8 : (router.size || 6), parentSupernet: snId
             }});
         }}
-        supernetChildren[snId].push(gwData.id);
-        // Connect to this /24's specific last-hop, or supernet if none
-        const myHop = subLastHop[subnet];
-        const connectTo = (myHop && graph.hasNode(myHop)) ? myHop : snId;
-        try {{ graph.addEdge(connectTo, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
+        supernetChildren[snId].push(hop);
+        try {{ graph.addEdge(snId, hop, {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
+
+        // Place this hop's /24s in a column below it
+        const mySubs = hopToSubs[hop];
+        const subCols = Math.max(1, Math.ceil(Math.sqrt(mySubs.length)));
+        const subTotalW = (subCols - 1) * xSpacing;
+        mySubs.forEach((subnet, si) => {{
+            const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
+            if (!gwData) return;
+            const col = si % subCols;
+            const row = Math.floor(si / subCols);
+            const gx = hx - subTotalW / 2 + col * xSpacing;
+            const gy = hopY - 30 - (row + 1) * ySpacing;
+            if (!graph.hasNode(gwData.id)) {{
+                graph.addNode(gwData.id, {{
+                    x: gx, y: gy, size: gwData.size, color: gwData.color,
+                    label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
+                    nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
+                    parentSupernet: snId
+                }});
+            }}
+            supernetChildren[snId].push(gwData.id);
+            try {{ graph.addEdge(hop, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
+        }});
     }});
+
+    // /24s with no last-hop go directly below supernet
+    if (noHopSubs.length > 0) {{
+        const nhCols = Math.max(1, Math.ceil(Math.sqrt(noHopSubs.length)));
+        const nhTotalW = (nhCols - 1) * xSpacing;
+        const nhBaseY = activeHops.length > 0 ? hopY - 30 : snAttrs.y;
+        noHopSubs.forEach((subnet, si) => {{
+            const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
+            if (!gwData) return;
+            const col = si % nhCols;
+            const row = Math.floor(si / nhCols);
+            const gx = snAttrs.x - nhTotalW / 2 + col * xSpacing;
+            const gy = nhBaseY - (row + 1) * ySpacing;
+            if (!graph.hasNode(gwData.id)) {{
+                graph.addNode(gwData.id, {{
+                    x: gx, y: gy, size: gwData.size, color: gwData.color,
+                    label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
+                    nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
+                    parentSupernet: snId
+                }});
+            }}
+            supernetChildren[snId].push(gwData.id);
+            try {{ graph.addEdge(snId, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
+        }});
+    }}
 
     // Rebuild all route edges with new nodes visible
     rebuildAllRouteEdges();
+
+    // Remove orphaned internal hop nodes (no edges after rebuild)
+    [...internalHops].forEach(hop => {{
+        if (graph.hasNode(hop) && graph.degree(hop) === 0) {{
+            graph.dropNode(hop);
+            const idx = supernetChildren[snId].indexOf(hop);
+            if (idx >= 0) supernetChildren[snId].splice(idx, 1);
+        }}
+    }});
 
     expandedSupernets.add(snId);
     renderer.refresh();
