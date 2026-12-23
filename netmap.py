@@ -1215,6 +1215,33 @@ function expandSubnet(subnet) {{
     }});
     expanded.add(subnet);
     graph.setNodeAttribute(gwId, "label", subnet + " [expanded]");
+
+    // Push sibling gateways (and their hosts) below this one down to avoid overlap
+    const hostRows = Math.ceil(hosts.length / 16);
+    const gridHeight = hostRows * 3 + 5;
+    const gwY = gwAttrs.y;
+    const parentSn = gwAttrs.parentSupernet;
+    if (parentSn && supernetChildren[parentSn]) {{
+        supernetChildren[parentSn].forEach(childId => {{
+            if (childId === gwId || !graph.hasNode(childId)) return;
+            const ca = graph.getNodeAttributes(childId);
+            if (ca.y < gwY - 1) {{
+                graph.setNodeAttribute(childId, "y", ca.y - gridHeight);
+                // Also move expanded hosts of this sibling
+                if (ca.nodeType === "gateway") {{
+                    const csub = ca.subnet;
+                    if (expanded.has(csub)) {{
+                        (SUBNET_HOSTS[csub] || []).forEach(ch => {{
+                            if (graph.hasNode(ch.id)) {{
+                                const cha = graph.getNodeAttributes(ch.id);
+                                graph.setNodeAttribute(ch.id, "y", cha.y - gridHeight);
+                            }}
+                        }});
+                    }}
+                }}
+            }}
+        }});
+    }}
     // Restore custom labels on newly created host nodes
     hosts.forEach(h => {{ if (graph.hasNode(h.id) && customLabels[h.id]) applyCustomLabel(h.id); }});
     const q = searchInput.value.trim().toLowerCase();
@@ -1250,6 +1277,33 @@ function collapseSubnet(subnet) {{
     expanded.delete(subnet);
     const count = hosts.length;
     graph.setNodeAttribute(gwId, "label", subnet + " (" + count + ")");
+
+    // Pull sibling gateways back up
+    const hostRows = Math.ceil(hosts.length / 16);
+    const gridHeight = hostRows * 3 + 5;
+    const gwAttrs = graph.getNodeAttributes(gwId);
+    const gwY = gwAttrs.y;
+    const parentSn = gwAttrs.parentSupernet;
+    if (parentSn && supernetChildren[parentSn]) {{
+        supernetChildren[parentSn].forEach(childId => {{
+            if (childId === gwId || !graph.hasNode(childId)) return;
+            const ca = graph.getNodeAttributes(childId);
+            if (ca.y < gwY - 1) {{
+                graph.setNodeAttribute(childId, "y", ca.y + gridHeight);
+                if (ca.nodeType === "gateway") {{
+                    const csub = ca.subnet;
+                    if (expanded.has(csub)) {{
+                        (SUBNET_HOSTS[csub] || []).forEach(ch => {{
+                            if (graph.hasNode(ch.id)) {{
+                                const cha = graph.getNodeAttributes(ch.id);
+                                graph.setNodeAttribute(ch.id, "y", cha.y + gridHeight);
+                            }}
+                        }});
+                    }}
+                }}
+            }}
+        }});
+    }}
 }}
 
 function toggleSubnet(subnet) {{
