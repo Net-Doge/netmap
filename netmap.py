@@ -622,8 +622,8 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         depth = router_depth.get(rip, 0)
         is_last = rip in last_hop_set
         is_first = depth == 1
-        rcolor = "#44ddff" if is_first else "#aa88ff" if is_last else "#555566"
-        rsize = 10 if is_first else 8 if is_last else 6
+        rcolor = "#44ddff" if is_first else "#555566"
+        rsize = 10 if is_first else 6
         router_nodes.append({
             "id": rip,
             "label": label,
