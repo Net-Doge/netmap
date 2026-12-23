@@ -217,13 +217,13 @@ def trace_host(ip, timeout=2, max_hops=30, source=None):
             cmd, capture_output=True, text=True, timeout=max_hops * timeout + 10
         )
         hops = []
-        for line in result.stdout.strip().split("\n")[1:]:
+        for i, line in enumerate(result.stdout.strip().split("\n")[1:]):
             m = re.search(r"(\d+\.\d+\.\d+\.\d+)", line)
             if m:
                 hops.append(m.group(1))
             else:
-                hops.append("*")
-        return ip, [h for h in hops if h != "*"]
+                hops.append(f"???:hop{i+1}:{ip}")
+        return ip, hops
     except (subprocess.TimeoutExpired, FileNotFoundError, Exception):
         return ip, []
 
@@ -495,6 +495,8 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             })
 
     def resolve_hop(hop):
+        if hop.startswith("???:"):
+            return hop
         if hop in scanner_ips:
             return hop
         if hop in host_to_gw:
@@ -588,7 +590,13 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     router_nodes = []
     for ri, rip in enumerate(sorted(router_set)):
         hn = hostnames.get(rip, "")
-        label = f"{hn} ({rip})" if hn else rip
+        if rip.startswith("???:"):
+            hop_num = rip.split(":")[1]
+            label = f"??? ({hop_num})"
+        elif hn:
+            label = f"{hn} ({rip})"
+        else:
+            label = rip
         rx, ry = router_positions.get(rip, (0, 0))
         depth = router_depth.get(rip, 0)
         rcolor = "#44ddff" if depth == 1 else "#555566"
@@ -1703,7 +1711,7 @@ def main():
             router_ips = set()
             for rd in routes.values():
                 for h in rd["hops"]:
-                    if h not in hostnames:
+                    if h not in hostnames and not h.startswith("???:"):
                         router_ips.add(h)
             if router_ips:
                 vprint(f"[*] Resolving {len(router_ips)} router hostnames...")
