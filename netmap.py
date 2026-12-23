@@ -994,17 +994,39 @@ function resolveNode(nodeId) {{
     if (hopExclusiveToSupernet[nodeId]) return hopExclusiveToSupernet[nodeId];
     return nodeId;
 }}
-function addCollapsedRouteEdges() {{
+function rebuildAllRouteEdges() {{
+    // Drop existing route edges
+    const toRemove = [];
+    graph.forEachEdge((edge, attrs) => {{
+        if (attrs.isRoute) toRemove.push(edge);
+    }});
+    toRemove.forEach(e => {{ try {{ graph.dropEdge(e); }} catch(ex) {{}} }});
+
+    // Rebuild for every subnet
     Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
-        const visible = path.filter(h => !midIds.has(h) && !deferredIds.has(h)).map(resolveNode);
-        for (let i = 0; i < visible.length - 1; i++) {{
-            if (visible[i] === visible[i+1]) continue;
-            if (graph.hasNode(visible[i]) && graph.hasNode(visible[i+1])) {{
-                try {{ graph.addEdge(visible[i], visible[i+1], {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
+        const gwId = "gw:" + sn;
+        const target = graph.hasNode(gwId) ? gwId : (SUBNET_TO_SUPERNET[sn] || gwId);
+        if (!graph.hasNode(target)) return;
+
+        const resolved = [];
+        path.forEach(h => {{
+            if (midIds.has(h)) return;
+            if (graph.hasNode(h)) {{ resolved.push(h); return; }}
+            const r = resolveNode(h);
+            if (graph.hasNode(r)) resolved.push(r);
+        }});
+        if (resolved.length === 0 || resolved[resolved.length - 1] !== target) {{
+            resolved.push(target);
+        }}
+        for (let i = 0; i < resolved.length - 1; i++) {{
+            if (resolved[i] === resolved[i+1]) continue;
+            if (graph.hasNode(resolved[i]) && graph.hasNode(resolved[i+1])) {{
+                try {{ graph.addEdge(resolved[i], resolved[i+1], {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
             }}
         }}
     }});
 }}
+const addCollapsedRouteEdges = rebuildAllRouteEdges;
 addCollapsedRouteEdges();
 
 // Spread router nodes that share edges to reduce crossings
@@ -1352,23 +1374,8 @@ function expandSupernet(snId) {{
         try {{ graph.addEdge(connectTo, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
     }});
 
-    // Reconnect route edges to individual gateways
-    const routeEdgesToDrop = [];
-    graph.forEachEdge(snId, (edge, attrs) => {{
-        if (attrs.isRoute) routeEdgesToDrop.push(edge);
-    }});
-    routeEdgesToDrop.forEach(e => {{ try {{ graph.dropEdge(e); }} catch(ex) {{}} }});
-    Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
-        const gwId = "gw:" + sn;
-        if (!graph.hasNode(gwId)) return;
-        const visible = path.filter(h => !midIds.has(h)).map(h => graph.hasNode(h) ? h : resolveNode(h));
-        for (let i = 0; i < visible.length - 1; i++) {{
-            if (visible[i] === visible[i+1]) continue;
-            if (graph.hasNode(visible[i]) && graph.hasNode(visible[i+1])) {{
-                try {{ graph.addEdge(visible[i], visible[i+1], {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
-            }}
-        }}
-    }});
+    // Rebuild all route edges with new nodes visible
+    rebuildAllRouteEdges();
 
     expandedSupernets.add(snId);
     renderer.refresh();
