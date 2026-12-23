@@ -572,10 +572,36 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     for rip, depth in router_depth.items():
         depth_rings[depth].append(rip)
 
+    # Place last-hop routers close to their target gateways
+    # Place earlier routers on inner rings with wide spread
     router_positions = {}
-    for depth in sorted(depth_rings.keys()):
-        ring_routers = depth_rings[depth]
-        ring_radius = outer_radius * (0.5 + 0.45 * depth / max(max_depth, 1))
+
+    # First pass: last-hop routers — small offset from gateway
+    for rip in last_hop_set:
+        if rip not in router_set:
+            continue
+        targets = router_targets.get(rip, set())
+        if not targets:
+            continue
+        # Average position of target gateways
+        gxs = [gw_positions.get(t, (0, 0))[0] for t in targets]
+        gys = [gw_positions.get(t, (0, 0))[1] for t in targets]
+        avg_gx = sum(gxs) / len(gxs)
+        avg_gy = sum(gys) / len(gys)
+        # Place 15% inward from gateway toward center
+        router_positions[rip] = (avg_gx * 0.85, avg_gy * 0.85)
+
+    # Second pass: non-last-hop routers on rings
+    remaining = [r for r in router_set if r not in router_positions]
+    remaining_by_depth = defaultdict(list)
+    for rip in remaining:
+        d = router_depth.get(rip, 1)
+        remaining_by_depth[d].append(rip)
+
+    for depth in sorted(remaining_by_depth.keys()):
+        ring_routers = remaining_by_depth[depth]
+        # Inner rings: depth 1 at 20%, spread outward but stay well inside last-hops
+        ring_radius = outer_radius * (0.2 + 0.4 * depth / max(max_depth, 1))
         for ri, rip in enumerate(sorted(ring_routers, key=lambda r: sorted(router_targets[r]))):
             targets = router_targets[rip]
             if targets:
@@ -587,7 +613,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
                     sum(math.sin(a) for a in target_angles) / len(target_angles),
                     sum(math.cos(a) for a in target_angles) / len(target_angles)
                 )
-                spread = 0.5 / max(depth, 1)
+                spread = 0.6 / max(depth, 1)
                 ring_count = len([r for r in ring_routers
                                   if router_targets[r] & targets])
                 offset = (ri - ring_count / 2) * spread
@@ -1477,12 +1503,12 @@ function runForceLayout() {{
     if (typeof ForceAtlas2 !== "undefined") {{
         const settings = ForceAtlas2.inferSettings(graph);
         const nc = graph.order;
-        settings.gravity = 0.3;
-        settings.scalingRatio = nc > 100 ? 80 : 30;
+        settings.gravity = 0.1;
+        settings.scalingRatio = nc > 100 ? 150 : 60;
         settings.barnesHutOptimize = true;
         settings.strongGravityMode = false;
-        settings.slowDown = 5;
-        const iters = nc > 500 ? 1000 : nc > 100 ? 700 : 500;
+        settings.slowDown = 10;
+        const iters = nc > 500 ? 200 : nc > 100 ? 150 : 100;
         ForceAtlas2.assign(graph, {{settings: settings, iterations: iters}});
     }} else {{
         const nodes = graph.nodes();
@@ -1681,12 +1707,16 @@ document.getElementById("btn-export-drawio").onclick = () => {{
 }};
 
 
-// Auto-load saved layout (no auto FA2 — radial positions are final)
+// Auto-load saved layout or run gentle FA2
 const savedLayout = localStorage.getItem(getLayoutKey());
 if (savedLayout) {{
     try {{
         loadPositions(JSON.parse(savedLayout));
-    }} catch(ex) {{}}
+    }} catch(ex) {{
+        runForceLayout();
+    }}
+}} else {{
+    runForceLayout();
 }}
 </script>
 </body>
