@@ -516,6 +516,20 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
                 if resolved[i] != resolved[i+1]:
                     route_edges.append({"source": resolved[i], "target": resolved[i+1]})
 
+    subnet_routes = {}
+    if routes:
+        for subnet, rdata in routes.items():
+            hops = rdata["hops"]
+            resolved = [resolve_hop(h) for h in hops]
+            path = []
+            for h in resolved:
+                if not path or path[-1] != h:
+                    path.append(h)
+            gw = subnet_gw_id.get(subnet)
+            if gw:
+                path.append(gw)
+            subnet_routes[subnet] = path
+
     router_depth = {}
     router_targets = defaultdict(set)
     max_depth = 0
@@ -702,6 +716,7 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         </div>
         <div class="ports" id="info-ports" style="margin-top:8px"></div>
         <div id="info-sources" style="color:#888;font-size:11px;margin-top:6px"></div>
+        <button id="btn-trace" style="margin-top:8px;padding:4px 12px;background:#2a2a4a;border:1px solid #4a4a6a;border-radius:4px;color:#88aaff;cursor:pointer;font-family:inherit;font-size:12px">Trace Route</button>
     </div>
     <div id="legend"></div>
 </div>
@@ -718,6 +733,7 @@ const SUBNET_HOSTS = {json.dumps(subnet_hosts, separators=(',', ':'))};
 const ROUTERS = {json.dumps(router_nodes, separators=(',', ':'))};
 const SCANNERS = {json.dumps(scanner_nodes, separators=(',', ':'))};
 const ROUTE_EDGES = {json.dumps(route_edges, separators=(',', ':'))};
+const SUBNET_ROUTES = {json.dumps(subnet_routes, separators=(',', ':'))};
 const SCAN_TIMES = {json.dumps({t: datetime.fromtimestamp(mt).strftime('%Y-%m-%d %H:%M') for t, mt in scan_times.items()}, separators=(',', ':'))};
 const LATEST_TAGS = {json.dumps(sorted(latest_tags), separators=(',', ':'))};
 
@@ -766,7 +782,7 @@ SCANNERS.forEach(sc => {{
 
 ROUTE_EDGES.forEach(e => {{
     if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
-        try {{ graph.addEdge(e.source, e.target, {{color: "#555566", size: 1.5}}); }} catch(ex) {{}}
+        try {{ graph.addEdge(e.source, e.target, {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5}}); }} catch(ex) {{}}
     }}
 }});
 
@@ -788,7 +804,7 @@ function expandSubnet(subnet) {{
                 nodeType: "host", originalColor: nodeColor, originalSize: h.size,
                 stale: isStale, staleColor: isStale ? h.color : null
             }});
-            try {{ graph.addEdge(gwId, h.id, {{color: "#2a2a35", size: 0.3}}); }} catch(ex) {{}}
+            try {{ graph.addEdge(gwId, h.id, {{color: "#2a2a35", size: 0.3, originalEdgeColor: "#2a2a35", originalEdgeSize: 0.3}}); }} catch(ex) {{}}
         }}
     }});
     expanded.add(subnet);
@@ -955,6 +971,76 @@ infoLabel.addEventListener("change", () => {{
     applyCustomLabel(selectedNode);
     renderer.refresh();
 }});
+
+// Trace route highlight
+let traceActive = false;
+const btnTrace = document.getElementById("btn-trace");
+
+function findRouteToNode(nodeId) {{
+    const attrs = graph.getNodeAttributes(nodeId);
+    const subnet = attrs.subnet;
+    const gwId = "gw:" + subnet;
+    let pathNodes = new Set();
+    let pathEdges = new Set();
+    pathNodes.add(nodeId);
+    if (graph.hasNode(gwId)) pathNodes.add(gwId);
+    for (const [sn, route] of Object.entries(SUBNET_ROUTES)) {{
+        if (sn !== subnet) continue;
+        route.forEach(hop => {{ if (graph.hasNode(hop)) pathNodes.add(hop); }});
+        for (let i = 0; i < route.length - 1; i++) {{
+            graph.forEachEdge(route[i], (edge, ea, src, tgt) => {{
+                if ((src === route[i] && tgt === route[i+1]) || (tgt === route[i] && src === route[i+1]))
+                    pathEdges.add(edge);
+            }});
+        }}
+    }}
+    if (graph.hasNode(gwId) && graph.hasNode(nodeId) && gwId !== nodeId) {{
+        graph.forEachEdge(gwId, (edge, ea, src, tgt) => {{
+            if (src === nodeId || tgt === nodeId) pathEdges.add(edge);
+        }});
+    }}
+    return {{pathNodes, pathEdges}};
+}}
+
+function highlightTrace(nodeId) {{
+    const {{pathNodes, pathEdges}} = findRouteToNode(nodeId);
+    traceActive = true;
+    btnTrace.textContent = "Clear Trace";
+    btnTrace.style.background = "#4a2a2a";
+    btnTrace.style.color = "#ffdd44";
+    graph.forEachNode((n, a) => {{
+        graph.setNodeAttribute(n, "color", pathNodes.has(n) ? "#ffdd44" : "#1a1a2e");
+        graph.setNodeAttribute(n, "size", pathNodes.has(n) ? a.originalSize * 1.3 : a.originalSize * 0.3);
+    }});
+    graph.forEachEdge((e, a) => {{
+        graph.setEdgeAttribute(e, "color", pathEdges.has(e) ? "#ffdd44" : "#0a0a14");
+        graph.setEdgeAttribute(e, "size", pathEdges.has(e) ? 3 : 0.1);
+    }});
+    renderer.refresh();
+}}
+
+function clearTrace() {{
+    traceActive = false;
+    btnTrace.textContent = "Trace Route";
+    btnTrace.style.background = "#2a2a4a";
+    btnTrace.style.color = "#88aaff";
+    graph.forEachNode((n, a) => {{
+        const c = a.stale ? "#1a1a2e" : a.originalColor;
+        graph.setNodeAttribute(n, "color", c);
+        graph.setNodeAttribute(n, "size", a.originalSize);
+    }});
+    graph.forEachEdge((e, a) => {{
+        graph.setEdgeAttribute(e, "color", a.originalEdgeColor || "#2a2a35");
+        graph.setEdgeAttribute(e, "size", a.originalEdgeSize || 0.3);
+    }});
+    renderer.refresh();
+}}
+
+btnTrace.onclick = () => {{
+    if (traceActive) {{ clearTrace(); return; }}
+    if (!selectedNode) return;
+    highlightTrace(selectedNode);
+}};
 
 // Drag gateway = move group
 let dragGwStartX = 0, dragGwStartY = 0;
