@@ -990,8 +990,11 @@ const infoSubnet = document.getElementById("info-subnet");
 const infoPorts = document.getElementById("info-ports");
 const infoHostname = document.getElementById("info-hostname");
 
+const searchInput = document.getElementById("search");
+
 renderer.on("clickStage", () => {{
     infoDiv.style.display = "none";
+    if (searchInput.value.trim()) return;
     graph.forEachNode((node, attrs) => {{
         const c = attrs.stale ? "#443333" : attrs.originalColor;
         graph.setNodeAttribute(node, "color", c);
@@ -999,7 +1002,6 @@ renderer.on("clickStage", () => {{
     }});
 }});
 
-const searchInput = document.getElementById("search");
 searchInput.addEventListener("input", () => {{
     const q = searchInput.value.trim().toLowerCase();
     if (!q) {{
