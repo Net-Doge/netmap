@@ -516,6 +516,20 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
                 if resolved[i] != resolved[i+1]:
                     route_edges.append({"source": resolved[i], "target": resolved[i+1]})
 
+    subnet_routes = {}
+    if routes:
+        for subnet, rdata in routes.items():
+            hops = rdata["hops"]
+            resolved = [resolve_hop(h) for h in hops]
+            path = []
+            for h in resolved:
+                if not path or path[-1] != h:
+                    path.append(h)
+            gw = subnet_gw_id.get(subnet)
+            if gw:
+                path.append(gw)
+            subnet_routes[subnet] = path
+
     router_depth = {}
     router_targets = defaultdict(set)
     max_depth = 0
@@ -697,8 +711,12 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         <h3 id="info-ip"></h3>
         <div id="info-hostname" style="color:#8a8aff;font-size:12px;margin-bottom:4px"></div>
         <div class="subnet-tag" id="info-subnet"></div>
+        <div style="margin-top:6px">
+            <input id="info-label" type="text" placeholder="add custom label..." style="width:100%;padding:4px 8px;background:#0a0a14;border:1px solid #2a2a3a;border-radius:4px;color:#e0e0e8;font-family:inherit;font-size:12px;outline:none">
+        </div>
         <div class="ports" id="info-ports" style="margin-top:8px"></div>
         <div id="info-sources" style="color:#888;font-size:11px;margin-top:6px"></div>
+        <button id="btn-trace" style="margin-top:8px;padding:4px 12px;background:#2a2a4a;border:1px solid #4a4a6a;border-radius:4px;color:#88aaff;cursor:pointer;font-family:inherit;font-size:12px">Trace Route</button>
     </div>
     <div id="legend"></div>
 </div>
@@ -715,6 +733,7 @@ const SUBNET_HOSTS = {json.dumps(subnet_hosts, separators=(',', ':'))};
 const ROUTERS = {json.dumps(router_nodes, separators=(',', ':'))};
 const SCANNERS = {json.dumps(scanner_nodes, separators=(',', ':'))};
 const ROUTE_EDGES = {json.dumps(route_edges, separators=(',', ':'))};
+const SUBNET_ROUTES = {json.dumps(subnet_routes, separators=(',', ':'))};
 const SCAN_TIMES = {json.dumps({t: datetime.fromtimestamp(mt).strftime('%Y-%m-%d %H:%M') for t, mt in scan_times.items()}, separators=(',', ':'))};
 const LATEST_TAGS = {json.dumps(sorted(latest_tags), separators=(',', ':'))};
 
@@ -763,7 +782,7 @@ SCANNERS.forEach(sc => {{
 
 ROUTE_EDGES.forEach(e => {{
     if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
-        try {{ graph.addEdge(e.source, e.target, {{color: "#555566", size: 1.5}}); }} catch(ex) {{}}
+        try {{ graph.addEdge(e.source, e.target, {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5}}); }} catch(ex) {{}}
     }}
 }});
 
@@ -785,7 +804,7 @@ function expandSubnet(subnet) {{
                 nodeType: "host", originalColor: nodeColor, originalSize: h.size,
                 stale: isStale, staleColor: isStale ? h.color : null
             }});
-            try {{ graph.addEdge(gwId, h.id, {{color: "#2a2a35", size: 0.3}}); }} catch(ex) {{}}
+            try {{ graph.addEdge(gwId, h.id, {{color: "#2a2a35", size: 0.3, originalEdgeColor: "#2a2a35", originalEdgeSize: 0.3}}); }} catch(ex) {{}}
         }}
     }});
     expanded.add(subnet);
@@ -908,9 +927,28 @@ sigmaContainer.addEventListener("dblclick", (e) => {{
     }}
 }});
 
+// Custom labels — stored in localStorage
+const labelsKey = "netmap_labels_" + graphHash;
+let customLabels = {{}};
+try {{ customLabels = JSON.parse(localStorage.getItem(labelsKey)) || {{}}; }} catch(e) {{}}
+function saveLabels() {{ localStorage.setItem(labelsKey, JSON.stringify(customLabels)); }}
+function applyCustomLabel(nodeId) {{
+    if (!graph.hasNode(nodeId)) return;
+    const attrs = graph.getNodeAttributes(nodeId);
+    const cl = customLabels[nodeId];
+    const base = attrs.hostname ? `${{attrs.hostname}} (${{nodeId.replace("gw:","") }})` : nodeId.replace("gw:","");
+    graph.setNodeAttribute(nodeId, "label", cl ? `${{cl}} — ${{base}}` : base);
+}}
+Object.keys(customLabels).forEach(nid => applyCustomLabel(nid));
+
+let selectedNode = null;
+const infoLabel = document.getElementById("info-label");
+const btnTrace = document.getElementById("btn-trace");
+
 // Single click = info panel
 renderer.on("clickNode", ({{ node }}) => {{
     if (isDragging) return;
+    selectedNode = node;
     const attrs = graph.getNodeAttributes(node);
     infoIp.textContent = node.startsWith("gw:") ? node.replace("gw:", "") : node;
     const typeLbl = attrs.nodeType === "router" ? " [ROUTER]" : attrs.nodeType === "gateway" ? " [GATEWAY]" : "";
@@ -921,7 +959,97 @@ renderer.on("clickNode", ({{ node }}) => {{
     infoSubnet.style.color = "#000";
     infoPorts.textContent = attrs.ports || "none";
     document.getElementById("info-sources").textContent = attrs.sources ? "scans: " + attrs.sources : "";
+    infoLabel.value = customLabels[node] || "";
     infoDiv.style.display = "block";
+}});
+
+// Save custom label on input
+infoLabel.addEventListener("change", () => {{
+    if (!selectedNode) return;
+    const val = infoLabel.value.trim();
+    if (val) {{
+        customLabels[selectedNode] = val;
+    }} else {{
+        delete customLabels[selectedNode];
+    }}
+    saveLabels();
+    applyCustomLabel(selectedNode);
+    renderer.refresh();
+}});
+
+// Trace route — find path from scanner to this node
+let activeTrace = null;
+function getRouteToNode(nodeId) {{
+    const attrs = graph.hasNode(nodeId) ? graph.getNodeAttributes(nodeId) : null;
+    if (!attrs) return [];
+    let subnet = attrs.subnet;
+    if (attrs.nodeType === "host") subnet = attrs.subnet;
+    if (attrs.nodeType === "gateway") subnet = nodeId.replace("gw:", "");
+    const path = SUBNET_ROUTES[subnet];
+    if (!path) return [nodeId];
+    const full = [...path];
+    if (attrs.nodeType === "host") full.push(nodeId);
+    return full;
+}}
+
+function highlightTrace(path) {{
+    activeTrace = new Set(path);
+    const edgeSet = new Set();
+    for (let i = 0; i < path.length - 1; i++) {{
+        edgeSet.add(path[i] + ">>" + path[i+1]);
+        edgeSet.add(path[i+1] + ">>" + path[i]);
+    }}
+    graph.forEachNode((node, attrs) => {{
+        if (activeTrace.has(node)) {{
+            graph.setNodeAttribute(node, "color", "#ffdd44");
+            graph.setNodeAttribute(node, "size", Math.max(attrs.originalSize, 8));
+        }} else {{
+            graph.setNodeAttribute(node, "color", "#181825");
+            graph.setNodeAttribute(node, "size", 1);
+        }}
+    }});
+    graph.forEachEdge((edge, attrs, source, target) => {{
+        const k = source + ">>" + target;
+        const rk = target + ">>" + source;
+        if (edgeSet.has(k) || edgeSet.has(rk)) {{
+            graph.setEdgeAttribute(edge, "color", "#ffdd44");
+            graph.setEdgeAttribute(edge, "size", 3);
+        }} else {{
+            graph.setEdgeAttribute(edge, "color", "#0a0a14");
+            graph.setEdgeAttribute(edge, "size", 0.1);
+        }}
+    }});
+    renderer.refresh();
+}}
+
+function clearTrace() {{
+    if (!activeTrace) return;
+    activeTrace = null;
+    graph.forEachNode((node, attrs) => {{
+        const c = attrs.stale ? "#1a1a2e" : attrs.originalColor;
+        graph.setNodeAttribute(node, "color", c);
+        graph.setNodeAttribute(node, "size", attrs.originalSize);
+    }});
+    graph.forEachEdge((edge, attrs) => {{
+        graph.setEdgeAttribute(edge, "color", attrs.originalEdgeColor || "#2a2a35");
+        graph.setEdgeAttribute(edge, "size", attrs.originalEdgeSize || 0.3);
+    }});
+    renderer.refresh();
+}}
+
+btnTrace.addEventListener("click", () => {{
+    if (activeTrace) {{
+        clearTrace();
+        btnTrace.textContent = "Trace Route";
+        btnTrace.style.color = "#88aaff";
+        return;
+    }}
+    if (!selectedNode) return;
+    const path = getRouteToNode(selectedNode);
+    if (path.length === 0) return;
+    highlightTrace(path);
+    btnTrace.textContent = "Clear Trace";
+    btnTrace.style.color = "#ffdd44";
 }});
 
 // Drag gateway = move group
@@ -1026,6 +1154,12 @@ const searchInput = document.getElementById("search");
 
 renderer.on("clickStage", () => {{
     infoDiv.style.display = "none";
+    selectedNode = null;
+    if (activeTrace) {{
+        clearTrace();
+        btnTrace.textContent = "Trace Route";
+        btnTrace.style.color = "#88aaff";
+    }}
     if (searchInput.value.trim()) return;
     graph.forEachNode((node, attrs) => {{
         const c = attrs.stale ? "#1a1a2e" : attrs.originalColor;
@@ -1045,7 +1179,8 @@ searchInput.addEventListener("input", () => {{
         return;
     }}
     graph.forEachNode((node, attrs) => {{
-        const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q);
+        const cl = customLabels[node] || "";
+        const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q) || cl.toLowerCase().includes(q);
         const baseColor = attrs.stale ? "#1a1a2e" : attrs.originalColor;
         graph.setNodeAttribute(node, "color", match ? baseColor : "#222230");
         graph.setNodeAttribute(node, "size", match ? attrs.originalSize : 1);
@@ -1055,7 +1190,7 @@ searchInput.addEventListener("input", () => {{
         if (expanded.has(subnet)) return;
         const gwId = "gw:" + subnet;
         if (!graph.hasNode(gwId)) return;
-        const anyMatch = hosts.some(h => h.label.toLowerCase().includes(q) || (h.hostname && h.hostname.toLowerCase().includes(q)) || (h.ports && h.ports.toLowerCase().includes(q)));
+        const anyMatch = hosts.some(h => {{ const cl = customLabels[h.id] || ""; return h.label.toLowerCase().includes(q) || (h.hostname && h.hostname.toLowerCase().includes(q)) || (h.ports && h.ports.toLowerCase().includes(q)) || cl.toLowerCase().includes(q); }});
         if (anyMatch) {{
             const attrs = graph.getNodeAttributes(gwId);
             graph.setNodeAttribute(gwId, "color", attrs.originalColor);
@@ -1207,7 +1342,8 @@ document.getElementById("btn-layout").onclick = () => {{
 
 document.getElementById("btn-save").onclick = () => {{
     const pos = savePositions();
-    const blob = new Blob([JSON.stringify(pos, null, 2)], {{type: "application/json"}});
+    const data = {{positions: pos, labels: customLabels}};
+    const blob = new Blob([JSON.stringify(data, null, 2)], {{type: "application/json"}});
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "netmap_layout.json";
@@ -1221,6 +1357,7 @@ document.getElementById("btn-load").onclick = () => {{
 
 document.getElementById("btn-clear").onclick = () => {{
     localStorage.removeItem(getLayoutKey());
+    localStorage.removeItem(labelsKey);
     location.reload();
 }};
 
@@ -1230,7 +1367,13 @@ document.getElementById("layout-file").onchange = (ev) => {{
     const reader = new FileReader();
     reader.onload = (e) => {{
         try {{
-            const pos = JSON.parse(e.target.result);
+            const raw = JSON.parse(e.target.result);
+            const pos = raw.positions || raw;
+            if (raw.labels) {{
+                Object.assign(customLabels, raw.labels);
+                saveLabels();
+                Object.keys(raw.labels).forEach(nid => applyCustomLabel(nid));
+            }}
             loadPositions(pos);
             localStorage.setItem(getLayoutKey(), JSON.stringify(pos));
         }} catch(ex) {{ console.error("Bad layout file", ex); }}
