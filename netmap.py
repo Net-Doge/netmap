@@ -402,46 +402,24 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             gw_depth[subnet] = len(hops) + 1
 
     gw_positions = {}
-    if routes and gw_depth:
-        # Depth-based layout: Y = depth * spacing, X = spread at that depth
-        depth_spacing = max(80, expand_footprint)
-        depth_groups = defaultdict(list)
-        for supernet in sorted(supernets.keys()):
-            subs = supernets[supernet]
-            avg_depth = sum(gw_depth.get(s, 10) for s in subs) / len(subs)
-            depth_groups[avg_depth].append((supernet, subs))
-
-        for depth_val in sorted(depth_groups.keys()):
-            groups_at_depth = depth_groups[depth_val]
-            y = depth_val * depth_spacing
-            total_at_depth = sum(len(subs) for _, subs in groups_at_depth)
-            x_spacing = max(expand_footprint, 60)
-            total_width = total_at_depth * x_spacing
-            xi = 0
-            for supernet, subs in groups_at_depth:
-                for subnet in sorted(subs):
-                    x = -total_width / 2 + xi * x_spacing + x_spacing / 2
-                    gw_positions[subnet] = (x, y)
-                    xi += 1
-    else:
-        gi = 0
-        for supernet in sorted(supernets.keys()):
-            subs = supernets[supernet]
-            group_angle = 2 * math.pi * gi / max(num_groups, 1)
-            gcx = outer_radius * math.cos(group_angle)
-            gcy = outer_radius * math.sin(group_angle)
-            if len(subs) == 1:
-                gw_positions[subs[0]] = (gcx, gcy)
-            else:
-                max_in_group = max(len(subnets[s]) for s in subs)
-                group_footprint = math.ceil(math.sqrt(max_in_group)) * 18
-                cluster_radius = max(group_footprint, len(subs) * group_footprint // 2)
-                for si, subnet in enumerate(sorted(subs)):
-                    sub_angle = 2 * math.pi * si / len(subs) + group_angle
-                    sx = gcx + cluster_radius * math.cos(sub_angle)
-                    sy = gcy + cluster_radius * math.sin(sub_angle)
-                    gw_positions[subnet] = (sx, sy)
-            gi += 1
+    gi = 0
+    for supernet in sorted(supernets.keys()):
+        subs = supernets[supernet]
+        group_angle = 2 * math.pi * gi / max(num_groups, 1)
+        gcx = outer_radius * math.cos(group_angle)
+        gcy = outer_radius * math.sin(group_angle)
+        if len(subs) == 1:
+            gw_positions[subs[0]] = (gcx, gcy)
+        else:
+            max_in_group = max(len(subnets[s]) for s in subs)
+            group_footprint = math.ceil(math.sqrt(max_in_group)) * 18
+            cluster_radius = max(group_footprint, len(subs) * group_footprint // 2)
+            for si, subnet in enumerate(sorted(subs)):
+                sub_angle = 2 * math.pi * si / len(subs) + group_angle
+                sx = gcx + cluster_radius * math.cos(sub_angle)
+                sy = gcy + cluster_radius * math.sin(sub_angle)
+                gw_positions[subnet] = (sx, sy)
+        gi += 1
 
     gw_nodes = []
     subnet_hosts = {}
@@ -595,71 +573,37 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         depth_rings[depth].append(rip)
 
     router_positions = {}
-    if routes and gw_depth:
-        depth_spacing = max(80, expand_footprint)
-        # Position each router by interpolating along its route paths
-        # For each route: scanner(0,0) -> ... -> gateway(gx,gy)
-        # Router at depth d out of total_depth gets lerp(0, gx, d/total)
-        router_x_samples = defaultdict(list)
-        router_y_samples = defaultdict(list)
-        for subnet, rdata in routes.items():
-            hops = rdata["hops"]
-            route_routers = [h for h in hops if h in router_set]
-            gw = subnet_gw_id.get(subnet)
-            if not gw or gw not in gw_positions:
-                continue
-            gx, gy = gw_positions[gw]
-            total = len(route_routers) + 1
-            for di, hop in enumerate(route_routers):
-                t = (di + 1) / total
-                rx = t * gx
-                ry = (di + 1) * depth_spacing
-                router_x_samples[hop].append(rx)
-                router_y_samples[hop].append(ry)
-
-        for rip in router_set:
-            if rip in router_x_samples:
-                avg_x = sum(router_x_samples[rip]) / len(router_x_samples[rip])
-                avg_y = sum(router_y_samples[rip]) / len(router_y_samples[rip])
-                router_positions[rip] = (avg_x, avg_y)
-
-        # Deconflict: routers too close get spread apart
-        placed = list(router_positions.items())
-        for i in range(len(placed)):
-            for j in range(i + 1, len(placed)):
-                r1, (x1, y1) = placed[i]
-                r2, (x2, y2) = placed[j]
-                dx = x2 - x1
-                dy = y2 - y1
-                dist = math.sqrt(dx*dx + dy*dy)
-                if dist < 30:
-                    push = (30 - dist) / 2 + 1
-                    if abs(dx) < 1:
-                        dx = 1
-                    norm = math.sqrt(dx*dx + dy*dy)
-                    router_positions[r1] = (x1 - push * dx/norm, y1)
-                    router_positions[r2] = (x2 + push * dx/norm, y2)
-                    placed[i] = (r1, router_positions[r1])
-                    placed[j] = (r2, router_positions[r2])
-    else:
-        for depth in sorted(depth_rings.keys()):
-            ring_routers = depth_rings[depth]
-            ring_radius = outer_radius * (0.15 + 0.7 * depth / max(max_depth, 1))
-            for ri, rip in enumerate(sorted(ring_routers)):
-                angle = 2 * math.pi * ri / max(len(ring_routers), 1)
-                router_positions[rip] = (
-                    ring_radius * math.cos(angle),
-                    ring_radius * math.sin(angle)
+    for depth in sorted(depth_rings.keys()):
+        ring_routers = depth_rings[depth]
+        ring_radius = outer_radius * (0.3 + 0.5 * depth / max(max_depth, 1))
+        for ri, rip in enumerate(sorted(ring_routers, key=lambda r: sorted(router_targets[r]))):
+            targets = router_targets[rip]
+            if targets:
+                target_angles = []
+                for t in targets:
+                    gp = gw_positions.get(t, (0, 0))
+                    target_angles.append(math.atan2(gp[1], gp[0]))
+                avg_angle = math.atan2(
+                    sum(math.sin(a) for a in target_angles) / len(target_angles),
+                    sum(math.cos(a) for a in target_angles) / len(target_angles)
                 )
+                spread = 0.3 / max(depth, 1)
+                ring_count = len([r for r in ring_routers
+                                  if router_targets[r] & targets])
+                offset = (ri - ring_count / 2) * spread
+                angle = avg_angle + offset
+            else:
+                angle = 2 * math.pi * ri / max(len(ring_routers), 1)
+            router_positions[rip] = (
+                ring_radius * math.cos(angle),
+                ring_radius * math.sin(angle)
+            )
 
     unplaced = router_set - set(router_positions.keys())
     for ri, rip in enumerate(sorted(unplaced)):
-        if routes and gw_depth:
-            router_positions[rip] = (ri * 40 - len(unplaced) * 20, max_depth * max(80, expand_footprint) * 0.5)
-        else:
-            angle = 2 * math.pi * ri / max(len(unplaced), 1)
-            r = outer_radius * 0.3
-            router_positions[rip] = (r * math.cos(angle), r * math.sin(angle))
+        angle = 2 * math.pi * ri / max(len(unplaced), 1)
+        r = outer_radius * 0.3
+        router_positions[rip] = (r * math.cos(angle), r * math.sin(angle))
 
     # Identify last-hop routers — last real (non-???) hop before gateway
     last_hop_set = set()
@@ -1738,16 +1682,15 @@ document.getElementById("btn-export-drawio").onclick = () => {{
 
 
 // Auto-load saved layout or run force layout
-const hasRoutes = ROUTERS.length > 0;
 const savedLayout = localStorage.getItem(getLayoutKey());
 if (savedLayout) {{
     try {{
         loadPositions(JSON.parse(savedLayout));
     }} catch(ex) {{
-        if (!hasRoutes) runForceLayout();
+        runForceLayout();
     }}
 }} else {{
-    if (!hasRoutes) runForceLayout();
+    runForceLayout();
 }}
 </script>
 </body>
