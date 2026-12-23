@@ -1384,19 +1384,17 @@ function expandSupernet(snId) {{
         }}
     }});
 
-    // Place all internal nodes: hops + /24 gateways
-    // Initial positions: fan below supernet, then run mini force sim
+    // Only show last-hops that directly serve /24s, not full internal chain
     const activeHops = Object.keys(hopToSubs);
-    const allInternal = [...internalHops];
     const allChildNodes = []; // {{id, x, y}} for force sim
 
     // Initial placement: scatter around supernet
-    const totalNodes = allInternal.length + subs.length;
+    const totalNodes = activeHops.length + subs.length;
     const radius = Math.max(60, Math.sqrt(totalNodes) * 25);
     let ni = 0;
 
-    // Add internal hop nodes
-    allInternal.forEach(hop => {{
+    // Add only last-hop nodes (ones with /24s under them)
+    activeHops.forEach(hop => {{
         const router = ROUTERS.find(r => r.id === hop);
         if (!router || graph.hasNode(hop)) return;
         const angle = (2 * Math.PI * ni) / Math.max(totalNodes, 1) - Math.PI / 2;
@@ -1446,31 +1444,14 @@ function expandSupernet(snId) {{
     rebuildAllRouteEdges();
 
     // Remove hops that don't reach any gateway — only keep those on a path to a /24
-    // BFS from gateways backward — only keep hops that can reach a /24
-    const gwIds = new Set(subs.map(s => "gw:" + s).filter(g => graph.hasNode(g)));
-    const reachable = new Set();
-    const bfsQueue = [...gwIds];
-    while (bfsQueue.length > 0) {{
-        const cur = bfsQueue.shift();
-        if (reachable.has(cur)) continue;
-        reachable.add(cur);
-        if (graph.hasNode(cur)) {{
-            graph.forEachNeighbor(cur, nb => {{
-                if (!reachable.has(nb) && internalHops.has(nb)) {{
-                    bfsQueue.push(nb);
-                }}
-            }});
-        }}
-    }}
-    // Remove unreachable internal hops
-    [...internalHops].forEach(hop => {{
-        if (!reachable.has(hop) && graph.hasNode(hop)) {{
+    // Remove any hop that ended up with zero edges after route rebuild
+    activeHops.forEach(hop => {{
+        if (graph.hasNode(hop) && graph.degree(hop) === 0) {{
             graph.dropNode(hop);
             const idx = supernetChildren[snId].indexOf(hop);
             if (idx >= 0) supernetChildren[snId].splice(idx, 1);
             const ci = allChildNodes.findIndex(c => c.id === hop);
             if (ci >= 0) allChildNodes.splice(ci, 1);
-            internalHops.delete(hop);
         }}
     }});
 
