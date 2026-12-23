@@ -1238,7 +1238,7 @@ const renderer = new Sigma(graph, sigmaContainer, {{
         return res;
     }},
     renderLabels: true,
-    labelRenderedSizeThreshold: 4,
+    labelRenderedSizeThreshold: 0,
     labelColor: {{ color: "#dddddd" }},
     labelFont: "Consolas, Monaco, monospace",
     labelSize: 10,
@@ -1249,9 +1249,15 @@ const renderer = new Sigma(graph, sigmaContainer, {{
     enableEdgeEvents: false,
     edgeReducer: (edge, data) => {{
         const res = {{ ...data }};
+        res.size = (res.size || 0.3) * 0.80;
         if (res.isRoute) {{
-            res.size = Math.max(0.5, res.size || 1.5);
+            res.size = Math.max(0.4, res.size);
         }}
+        return res;
+    }},
+    nodeReducer: (node, data) => {{
+        const res = {{ ...data }};
+        res.size = (res.size || 4) * 0.84;
         return res;
     }},
     doubleClickZoomingDuration: 0,
