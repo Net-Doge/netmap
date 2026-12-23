@@ -145,30 +145,34 @@ def _dig_resolve(ip, srv, timeout=2, source=None):
     return ""
 
 
-def resolve_all(ips, workers=100, timeout=2, dns_servers=None, local_ips=None):
+def resolve_all(ips, workers=100, timeout=2, dns_servers=None, local_ips=None, verbose=False, debug=False):
     hostnames = {ip: "" for ip in ips}
     total = len(ips)
+    _vp = print if verbose else (lambda *a, **k: None)
+    _dp = print if debug else (lambda *a, **k: None)
 
     done = 0
-    print(f"    System resolver for {total} hosts...")
+    _vp(f"    System resolver for {total} hosts...")
     socket.setdefaulttimeout(timeout)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         def _sys_resolve(ip):
             try:
-                return ip, socket.gethostbyaddr(ip)[0]
-            except (socket.herror, socket.timeout, OSError):
-                return ip, ""
+                return ip, socket.gethostbyaddr(ip)[0], None
+            except (socket.herror, socket.timeout, OSError) as e:
+                return ip, "", str(e)
         futures = {pool.submit(_sys_resolve, ip): ip for ip in ips}
         for f in as_completed(futures):
-            ip, name = f.result()
+            ip, name, err = f.result()
             if name:
                 hostnames[ip] = name
+            elif err:
+                _dp(f"    [DNS ERR] {ip}: {err}")
             done += 1
-            if done % 500 == 0 or done == total:
+            if verbose and (done % 500 == 0 or done == total):
                 print(f"    [{done}/{total}] queried...")
     socket.setdefaulttimeout(None)
     sys_resolved = sum(1 for v in hostnames.values() if v)
-    print(f"    {sys_resolved} resolved from system resolver")
+    _vp(f"    {sys_resolved} resolved from system resolver")
 
     if dns_servers:
         for srv in dns_servers:
@@ -177,22 +181,28 @@ def resolve_all(ips, workers=100, timeout=2, dns_servers=None, local_ips=None):
                 break
             src = pick_source(srv, local_ips) if local_ips else None
             if src:
-                print(f"    Trying DNS {srv} (via {src}) for {len(unresolved)} remaining...")
+                _vp(f"    Trying DNS {srv} (via {src}) for {len(unresolved)} remaining...")
             else:
-                print(f"    Trying DNS {srv} for {len(unresolved)} remaining...")
+                _vp(f"    Trying DNS {srv} for {len(unresolved)} remaining...")
             done = 0
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = {pool.submit(_dig_resolve, ip, srv, timeout, src): ip for ip in unresolved}
                 for f in as_completed(futures):
                     ip = futures[f]
-                    name = f.result()
+                    try:
+                        name = f.result()
+                    except Exception as e:
+                        _dp(f"    [DIG ERR] {ip} @{srv}: {e}")
+                        name = ""
                     if name:
                         hostnames[ip] = name
+                    elif debug:
+                        _dp(f"    [DIG FAIL] {ip} @{srv}: no result")
                     done += 1
-                    if done % 500 == 0 or done == len(unresolved):
+                    if verbose and (done % 500 == 0 or done == len(unresolved)):
                         print(f"    [{done}/{len(unresolved)}] queried...")
             resolved_this = sum(1 for ip in unresolved if hostnames[ip])
-            print(f"    {resolved_this} resolved from {srv}")
+            _vp(f"    {resolved_this} resolved from {srv}")
 
     return hostnames
 
@@ -262,7 +272,9 @@ def pick_source(target_ip, local_ips):
     return None
 
 
-def trace_subnets(subnets, workers=20, timeout=2, max_hops=30, local_ips=None):
+def trace_subnets(subnets, workers=20, timeout=2, max_hops=30, local_ips=None, verbose=False, debug=False):
+    _vp = print if verbose else (lambda *a, **k: None)
+    _dp = print if debug else (lambda *a, **k: None)
     targets = {}
     for subnet, ips in subnets.items():
         targets[subnet] = sorted(ips)[0]
@@ -272,9 +284,9 @@ def trace_subnets(subnets, workers=20, timeout=2, max_hops=30, local_ips=None):
     done = 0
     nic_count = len(local_ips) if local_ips else 0
     if nic_count > 1:
-        print(f"    Tracing {total} subnets ({workers} threads, {nic_count} NICs)...")
+        _vp(f"    Tracing {total} subnets ({workers} threads, {nic_count} NICs)...")
     else:
-        print(f"    Tracing {total} subnets ({workers} threads)...")
+        _vp(f"    Tracing {total} subnets ({workers} threads)...")
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {}
         for subnet, ip in targets.items():
@@ -282,10 +294,17 @@ def trace_subnets(subnets, workers=20, timeout=2, max_hops=30, local_ips=None):
             futures[pool.submit(trace_host, ip, timeout, max_hops, src)] = subnet
         for f in as_completed(futures):
             subnet = futures[f]
-            ip, hops = f.result()
-            all_routes[subnet] = {"target": ip, "hops": hops}
+            try:
+                ip, hops = f.result()
+                all_routes[subnet] = {"target": ip, "hops": hops}
+                if not hops:
+                    _dp(f"    [TRACE EMPTY] {subnet}: no hops returned")
+                else:
+                    _dp(f"    [TRACE OK] {subnet}: {len(hops)} hops")
+            except Exception as e:
+                _dp(f"    [TRACE ERR] {subnet}: {e}")
             done += 1
-            if done % 20 == 0 or done == total:
+            if verbose and (done % 20 == 0 or done == total):
                 print(f"    [{done}/{total}] traced...")
 
     return all_routes
@@ -1255,10 +1274,11 @@ if (savedLayout) {{
 </body>
 </html>"""
 
+    resolved_count = sum(1 for v in hostnames.values() if v)
     with open(output_path, "w") as f:
         f.write(html)
     print(f"[+] Map written: {output_path}")
-    print(f"    {total_hosts} hosts, {total_ports} open ports, {len(subnet_list)} subnets, {total_routers} routers, {len(route_edges)} route edges")
+    print(f"    {total_hosts} hosts, {total_ports} ports, {len(subnet_list)} subnets, {total_routers} routers, {resolved_count}/{total_hosts} DNS")
 
 
 def main():
@@ -1276,7 +1296,18 @@ def main():
     parser.add_argument("--trace-workers", type=int, default=20, help="concurrent traceroute threads (default: 20)")
     parser.add_argument("--max-hops", type=int, default=30, help="max hops per traceroute (default: 30)")
     parser.add_argument("--scanner", type=str, default=None, help="override scanner IP (auto-detected by default)")
+    parser.add_argument("-v", "--verbose", action="store_true", help="verbose output")
+    parser.add_argument("--debug", action="store_true", help="show network errors and debug info")
     args = parser.parse_args()
+
+    V = args.verbose or args.debug
+    DBG = args.debug
+    def vprint(*a, **kw):
+        if V:
+            print(*a, **kw)
+    def dprint(*a, **kw):
+        if DBG:
+            print(*a, **kw)
 
     net_flags = []
     if args.traceroute:
@@ -1307,15 +1338,15 @@ def main():
             sys.exit(f"File not found: {infile}")
         tag = os.path.basename(infile)
         mtime = os.path.getmtime(infile)
-        print(f"[*] Parsing {infile}...")
+        vprint(f"[*] Parsing {infile}...")
         parsed, file_timestamps = parse_masscan(infile)
         if file_timestamps:
             file_time = max(file_timestamps.values())
             scan_times[tag] = file_time
-            print(f"    Using scan timestamp: {datetime.fromtimestamp(file_time).strftime('%Y-%m-%d %H:%M:%S')}")
+            vprint(f"    Using scan timestamp: {datetime.fromtimestamp(file_time).strftime('%Y-%m-%d %H:%M:%S')}")
         else:
             scan_times[tag] = mtime
-            print(f"    No timestamp in data, using file mtime: {datetime.fromtimestamp(mtime).strftime('%Y-%m-%d %H:%M:%S')}")
+            vprint(f"    No timestamp in data, using file mtime: {datetime.fromtimestamp(mtime).strftime('%Y-%m-%d %H:%M:%S')}")
         if scan_times[tag] >= latest_time:
             latest_time = scan_times[tag]
         for ip, ports in parsed.items():
@@ -1326,7 +1357,7 @@ def main():
             ts = file_timestamps.get(ip, scan_times[tag])
             if ip not in host_timestamps or ts > host_timestamps[ip]:
                 host_timestamps[ip] = ts
-        print(f"    {len(parsed)} hosts from this file.")
+        vprint(f"    {len(parsed)} hosts from this file.")
     latest_tags = {t for t, mt in scan_times.items() if mt == latest_time}
     for ip, tags in host_sources.items():
         if tags & latest_tags:
@@ -1347,30 +1378,28 @@ def main():
             args.dns_workers = min(50, n // 20)
 
     local_ips = get_local_ips()
-    if local_ips:
-        print(f"[+] Detected local NICs: {', '.join(sorted(local_ips))}")
+    vprint(f"[+] Detected local NICs: {', '.join(sorted(local_ips))}" if local_ips else "[*] No local NICs detected")
 
     dns_servers = args.dns or []
     if not args.no_dns:
-        if dns_servers:
-            print(f"[+] DNS servers: {', '.join(dns_servers)}")
+        vprint(f"[+] DNS servers: {', '.join(dns_servers)}" if dns_servers else "")
         hostnames = {}
-        print(f"[*] Resolving hostnames ({args.dns_workers} threads, {args.dns_timeout}s timeout)...")
-        hostnames = resolve_all(list(hosts.keys()), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers, local_ips=local_ips)
+        vprint(f"[*] Resolving hostnames ({args.dns_workers} threads, {args.dns_timeout}s timeout)...")
+        hostnames = resolve_all(list(hosts.keys()), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers, local_ips=local_ips, verbose=V, debug=DBG)
         resolved = sum(1 for v in hostnames.values() if v)
-        print(f"[+] Resolved {resolved}/{len(hosts)} hostnames.")
+        vprint(f"[+] Resolved {resolved}/{len(hosts)} hostnames.")
     else:
         hostnames = {}
-        print("[*] DNS skipped.")
+        vprint("[*] DNS skipped.")
 
     routes = {}
     if args.traceroute:
         subs = defaultdict(list)
         for ip in hosts:
             subs[subnet_of(ip)].append(ip)
-        print(f"[*] Running traceroute on {len(subs)} subnets...")
-        routes = trace_subnets(dict(subs), workers=args.trace_workers, max_hops=args.max_hops, local_ips=local_ips)
-        print(f"[+] Traced {len(routes)} routes.")
+        vprint(f"[*] Running traceroute on {len(subs)} subnets...")
+        routes = trace_subnets(dict(subs), workers=args.trace_workers, max_hops=args.max_hops, local_ips=local_ips, verbose=V, debug=DBG)
+        vprint(f"[+] Traced {len(routes)} routes.")
         if not args.no_dns:
             router_ips = set()
             for rd in routes.values():
@@ -1378,8 +1407,8 @@ def main():
                     if h not in hostnames:
                         router_ips.add(h)
             if router_ips:
-                print(f"[*] Resolving {len(router_ips)} router hostnames...")
-                rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers, local_ips=local_ips)
+                vprint(f"[*] Resolving {len(router_ips)} router hostnames...")
+                rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers, local_ips=local_ips, verbose=V, debug=DBG)
                 hostnames.update(rhn)
 
     scanner_ips = set()
@@ -1390,9 +1419,7 @@ def main():
             if lip in hosts or (routes and any(lip in rd["hops"] for rd in routes.values())):
                 scanner_ips.add(lip)
         if scanner_ips:
-            print(f"[+] Scanner NICs in scan/routes: {', '.join(sorted(scanner_ips))}")
-
-    print("[*] Building map...")
+            vprint(f"[+] Scanner NICs in scan/routes: {', '.join(sorted(scanner_ips))}")
     build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags, args.outfile)
 
 
