@@ -957,7 +957,7 @@ ROUTERS.forEach(n => {{
         midRouters.push(n);
         return;
     }}
-    if (hopExclusiveToSupernet[n.id]) {{
+    if (hopExclusiveToSupernet[n.id] && n.routeRole !== "first") {{
         deferredRouters.push(n);
         return;
     }}
