@@ -1,128 +1,205 @@
 # netmap
 
-Interactive network map generator from masscan/nmap scan output. Parses scan results and produces a standalone HTML visualization using Sigma.js with WebGL rendering — handles 20k+ hosts.
+Turn masscan or nmap scan results into an interactive network map you can explore in your browser.
+
+Feed it one or more scan files and it builds a visual map of every host, grouped by subnet, with expandable nodes, search, traceroute paths, and more. Handles 20,000+ hosts.
 
 ![Python](https://img.shields.io/badge/python-3.6+-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-## Features
+## Screenshots
 
-- **Masscan & Nmap support** — auto-detects JSON and XML formats
-- **Collapsible subnets** — starts collapsed, double-click to expand/collapse
-- **Draggable groups** — drag a subnet gateway to reposition the entire cluster
-- **Reverse DNS** — threaded hostname resolution (100 concurrent by default)
-- **Traceroute mapping** — optional per-subnet traceroute with router hop visualization
-- **Search** — filter by IP, hostname, port, or subnet (searches collapsed hosts too)
-- **Zero dependencies** — Python stdlib only; Sigma.js loaded from CDN in output HTML
+| Collapsed View | Expanded Subnet |
+|:-:|:-:|
+| ![collapsed](screenshots/collapsed.png) | ![expanded](screenshots/expanded.png) |
 
-## Install
+| Traceroute Paths | Search Filter |
+|:-:|:-:|
+| ![traceroute](screenshots/traceroute.png) | ![search](screenshots/search.png) |
+
+> **Add your own screenshots:** save them to the `screenshots/` folder with the names above.
+
+## What It Does
+
+- Reads masscan JSON or nmap XML scan output
+- Groups hosts by /24 subnet, then into larger supernets
+- Shows each subnet as a single node you can expand to see every host
+- Runs reverse DNS lookups to show hostnames (optional)
+- Runs traceroute to map the path between you and each subnet (optional)
+- Finds load balancers and labels them
+- Tracks hosts across multiple scans with timestamps
+- Marks stale hosts (ones that disappeared in newer scans) with an X
+- Exports to draw.io format
+- Saves and loads your custom layout
+
+## Quick Start
+
+### 1. Install
 
 ```bash
 git clone https://github.com/YOUR_USER/netmap.git
 cd netmap
-chmod +x netmap.py
 ```
 
-No pip install needed.
+No dependencies needed. Just Python 3.6+ (already on Kali).
 
-## Usage
+### 2. Run a Scan
+
+Pick a network range and scan it with masscan:
 
 ```bash
-# Basic — masscan JSON
-python3 netmap.py scan.json
+# Scan a /24 for common ports (fast, good starting point)
+sudo masscan 10.0.0.0/24 -p21,22,23,25,53,80,110,143,443,445,993,995,3306,3389,5432,8080,8443 --rate 1000 -oJ scan.json
 
-# Multiple scan files (ports merge per IP)
-python3 netmap.py scan1.json scan2.xml scan3.json
+# Scan a /20 for the top ports
+sudo masscan 192.168.0.0/20 -p1-1024,3306,3389,5432,5900,8080,8443 --rate 5000 -oJ scan.json
 
-# Specify output file
-python3 netmap.py scan.json -o map.html
-
-# Mix formats
-python3 netmap.py masscan_output.json nmap_output.xml -o combined.html
-
-# Skip DNS (fastest)
-python3 netmap.py scan.json --no-dns
-
-# With traceroute (needs root)
-sudo python3 netmap.py scan.json --traceroute
-
-# Custom DNS/trace settings
-python3 netmap.py scan.json --dns-workers 200 --dns-timeout 3 --traceroute --trace-workers 30 --trace-hops 20
+# Full port scan of a /24 (slower but thorough)
+sudo masscan 10.0.0.0/24 -p1-65535 --rate 10000 -oJ scan.json
 ```
 
-Then open the output HTML in a browser:
+Or use nmap:
+
+```bash
+# Nmap top 1000 ports
+sudo nmap -sS -T4 --top-ports 1000 -oX scan.xml 10.0.0.0/24
+```
+
+### 3. Build the Map
+
+**Basic (no network traffic, safest):**
+
+```bash
+python3 netmap.py scan.json
+```
+
+This reads your scan file and writes `netmap.html`. No DNS lookups, no traceroute, no traffic leaves your machine.
+
+**With DNS and traceroute (needs `--no-opsec` flag and root):**
+
+```bash
+sudo python3 netmap.py scan.json --no-opsec --traceroute
+```
+
+**Multiple scan files (merges them):**
+
+```bash
+python3 netmap.py scan1.json scan2.json scan3.xml -o mymap.html
+```
+
+Hosts found in multiple files get all their ports combined. The tool tracks which scan found each host and when.
+
+### 4. Open It
 
 ```bash
 firefox netmap.html
 ```
 
-## Generating Scan Data
+## How to Use the Map
+
+| What to Do | How |
+|---|---|
+| Zoom in/out | Scroll wheel |
+| Move the map | Click and drag the background |
+| See host details | Click any node |
+| Expand a subnet | Double-click a subnet node |
+| Collapse a subnet | Double-click it again |
+| Expand a supernet | Double-click the large supernet node |
+| Move a subnet group | Drag the subnet node |
+| Move a supernet group | Drag the supernet node (moves everything) |
+| Search | Type in the search box (IP, hostname, port like `22/tcp`, subnet) |
+| Trace a route | Click a node, then click "Trace Route" |
+| Add a label | Click a node, type in the label field |
+| Save your layout | Click the gear icon, then "Save Layout" |
+| Load a saved layout | Click the gear icon, then "Load Layout" |
+| Export to draw.io | Click the gear icon, then "Export Draw.io" |
+| Switch light/dark mode | Click the gear icon, then "Light Mode" or "Dark Mode" |
+
+## All Flags
+
+| Flag | What It Does |
+|---|---|
+| `-o FILE` | Set the output file name (default: `netmap.html`) |
+| `--no-opsec` | Allow network traffic. **Required** for DNS and traceroute. Without this, the tool only reads your scan files. |
+| `--no-dns` | Skip DNS lookups (use with `--no-opsec`) |
+| `--dns IP` | Use a specific DNS server. Can be repeated: `--dns 10.0.0.1 --dns 192.168.1.1` |
+| `--dns-workers N` | Number of DNS threads (default: auto-scales to host count) |
+| `--dns-timeout N` | Seconds to wait for each DNS reply (default: 10) |
+| `--traceroute` | Map the route to each subnet. Needs root. |
+| `--trace-workers N` | Number of traceroute threads (default: 20) |
+| `--max-hops N` | Max hops per traceroute (default: 30) |
+| `--scanner IP` | Override which IP is "you" on the map (auto-detected normally) |
+| `-v` | Show more detail while running |
+| `--debug` | Show network errors and debug info |
+
+## Examples
+
+**Office network scan with hostnames:**
 
 ```bash
-# Masscan — fast, JSON output
-masscan 10.0.0.0/16 -p1-65535 --rate 10000 -oJ scan.json
-
-# Masscan — common ports only
-masscan 10.0.0.0/16 -p21,22,80,443,445,3389,8080 --rate 10000 -oJ scan.json
-
-# Masscan — XML output
-masscan 10.0.0.0/16 -p1-65535 --rate 10000 -oX scan.xml
-
-# Nmap — top ports
-nmap -sS -T4 --top-ports 100 -oX scan.xml 10.0.0.0/16
+sudo masscan 192.168.1.0/24 -p22,80,443,445,3389 --rate 500 -oJ office.json
+sudo python3 netmap.py office.json --no-opsec --traceroute -o office_map.html
 ```
 
-## Interaction
+**Multiple cloud providers, no DNS:**
 
-| Action | Effect |
-|--------|--------|
-| Scroll | Zoom in/out |
-| Drag canvas | Pan |
-| Double-click gateway | Expand/collapse subnet hosts |
-| Drag gateway | Move entire subnet group |
-| Click node | Show details (IP, hostname, ports) |
-| Hover node | Tooltip with quick info |
-| Search box | Filter by IP, hostname, port, subnet |
-| Legend click | Toggle subnet expand/collapse |
-
-## Architecture
-
-```
-[Router] → [Router] → [gw:10.0.1.0/24] ← (collapsed: 254 hosts)
-                              ↓ (double-click)
-                       [gw:10.0.1.0/24]
-                        ├── 10.0.1.1
-                        ├── 10.0.1.2
-                        └── 10.0.1.x ...
+```bash
+python3 netmap.py aws.json digitalocean.json vultr.json --no-opsec --no-dns --traceroute -o cloud_map.html
 ```
 
-- **Gateway nodes** — one per /24 subnet, sized by host count, colored uniquely
-- **Host nodes** — individual IPs with port data, shown on expand
-- **Router nodes** — intermediate hops from traceroute (orange)
-- **Route edges** — traceroute paths between routers and gateways
-- **Subnet edges** — thin links from gateway to hosts
+**Big scan, offline only (safest):**
 
-## Options
+```bash
+python3 netmap.py big_scan.json -o big_map.html
+```
 
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--no-dns` | off | Skip reverse DNS resolution |
-| `--dns-workers` | 100 | Concurrent DNS lookup threads |
-| `--dns-timeout` | 2.0 | DNS timeout per host (seconds) |
-| `--traceroute` | off | Run traceroute per /24 subnet |
-| `--trace-workers` | 20 | Concurrent traceroute threads |
-| `--trace-hops` | 30 | Max hops per traceroute |
+**Custom DNS servers for split networks:**
+
+```bash
+sudo python3 netmap.py scan.json --no-opsec --dns 10.0.0.53 --dns 192.168.4.1 --traceroute
+```
+
+## How It Works
+
+The map has layers you can expand and collapse:
+
+```
+You (scanner)
+  |
+  +-- Default Gateway (first hop)
+       |
+       +-- Supernet Last-Hop (last shared router before the network)
+            |
+            +-- Supernet (e.g. 167.71.0.0/20)
+                 |
+                 +-- Load Balancers / Internal Hops
+                 |    |
+                 |    +-- /24 Subnet (e.g. 167.71.5.0/24)
+                 |         |
+                 |         +-- Host 167.71.5.1 (ports: 22, 80, 443)
+                 |         +-- Host 167.71.5.2 (ports: 80)
+                 |         +-- ...
+                 |
+                 +-- /24 Subnet (e.g. 167.71.6.0/24)
+                      +-- ...
+```
+
+**Supernets** group nearby /24 subnets together. If you scan a big range, the tool figures out which /24s are next to each other and groups them.
+
+**Load balancers** are detected when traceroute shows multiple routers at the same hop depth going to the same subnet. They show up as orange `LB:` nodes.
+
+**Stale hosts** appear as X-shaped nodes when you combine scans from different times. A host that was in an older scan but not the newest one gets marked stale.
 
 ## Performance
 
-| Hosts | Parse | DNS (100 threads) | Browser |
-|-------|-------|--------------------|---------|
-| 1k | <1s | ~20s | Smooth |
-| 10k | ~1s | ~3min | Smooth |
-| 20k | ~2s | ~6min | Smooth |
-| 50k+ | ~5s | ~15min | Usable |
+| Hosts | File Parse | DNS (auto threads) | Browser |
+|---|---|---|---|
+| 500 | instant | ~30s | smooth |
+| 5,000 | <1s | ~2min | smooth |
+| 10,000 | ~1s | ~4min | smooth |
+| 20,000+ | ~2s | ~8min | smooth |
 
-Browser uses WebGL rendering via Sigma.js. Starts collapsed so initial load is always fast regardless of host count.
+The browser stays fast because everything starts collapsed. Only the subnet nodes load at first. Hosts appear when you expand.
 
 ## License
 
