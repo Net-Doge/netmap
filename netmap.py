@@ -684,7 +684,10 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         <button id="btn-layout" class="ctrl-btn" style="width:100%;margin-bottom:4px">Auto Layout</button>
         <button id="btn-save" class="ctrl-btn" style="width:100%;margin-bottom:4px">Save Layout</button>
         <button id="btn-load" class="ctrl-btn" style="width:100%;margin-bottom:4px">Load Layout</button>
-        <button id="btn-clear" class="ctrl-btn" style="width:100%">Clear Layout</button>
+        <button id="btn-clear" class="ctrl-btn" style="width:100%;margin-bottom:4px">Clear Layout</button>
+        <hr style="border-color:#3a3a4a;margin:6px 0">
+        <button id="btn-export-drawio" class="ctrl-btn" style="width:100%;margin-bottom:4px">Export draw.io</button>
+        <button id="btn-export-csv" class="ctrl-btn" style="width:100%">Export CSV</button>
         <input type="file" id="layout-file" style="display:none" accept=".json">
         <div style="margin-top:6px;border-top:1px solid #3a3a4a;padding-top:6px">
             <label style="color:#aaa;font-size:11px;display:block;margin-bottom:3px">Last Seen Filter</label>
@@ -1441,6 +1444,71 @@ document.getElementById("layout-file").onchange = (ev) => {{
         }} catch(ex) {{ console.error("Bad layout file", ex); }}
     }};
     reader.readAsText(file);
+}};
+
+// Export draw.io
+document.getElementById("btn-export-drawio").onclick = () => {{
+    let xml = '<?xml version="1.0" encoding="UTF-8"?>\\n<mxfile>\\n<diagram name="netmap">\\n<mxGraphModel>\\n<root>\\n<mxCell id="0"/>\\n<mxCell id="1" parent="0"/>\\n';
+    let cellId = 2;
+    const nodeIds = {{}};
+    const scale = 2;
+    graph.forEachNode((n, a) => {{
+        const dd = renderer.getNodeDisplayData(n);
+        if (!dd) return;
+        const x = Math.round(a.x * scale);
+        const y = Math.round(a.y * scale);
+        const sz = Math.max(20, Math.round(a.originalSize * 4));
+        const col = a.originalColor || "#666";
+        const label = customLabels[n] || a.hostname || n.replace("gw:","");
+        let style = "rounded=1;whiteSpace=wrap;";
+        if (a.nodeType === "gateway") style = "ellipse;whiteSpace=wrap;";
+        else if (a.nodeType === "router") style = "shape=hexagon;whiteSpace=wrap;";
+        else if (a.nodeType === "scanner") style = "shape=doubleCircle;whiteSpace=wrap;";
+        style += `fillColor=${{col}};strokeColor=#333;fontColor=#fff;fontSize=10;`;
+        const esc = label.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+        const ports = a.ports ? "\\n" + a.ports.replace(/&/g,"&amp;").replace(/</g,"&lt;") : "";
+        xml += `<mxCell id="${{cellId}}" value="${{esc}}${{ports}}" style="${{style}}" vertex="1" parent="1"><mxGeometry x="${{x}}" y="${{y}}" width="${{sz}}" height="${{sz}}" as="geometry"/></mxCell>\\n`;
+        nodeIds[n] = cellId++;
+    }});
+    graph.forEachEdge((e, a, src, tgt) => {{
+        if (!(src in nodeIds) || !(tgt in nodeIds)) return;
+        const col = a.originalEdgeColor || "#555";
+        xml += `<mxCell id="${{cellId++}}" edge="1" source="${{nodeIds[src]}}" target="${{nodeIds[tgt]}}" parent="1" style="strokeColor=${{col}};strokeWidth=1;"><mxGeometry relative="1" as="geometry"/></mxCell>\\n`;
+    }});
+    xml += '</root>\\n</mxGraphModel>\\n</diagram>\\n</mxfile>';
+    const blob = new Blob([xml], {{type: "application/xml"}});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "netmap.drawio";
+    a.click();
+}};
+
+// Export CSV (Visio-compatible)
+document.getElementById("btn-export-csv").onclick = () => {{
+    let nodesCSV = "id,label,type,subnet,ports,hostname,x,y,color\\n";
+    let edgesCSV = "source,target,type\\n";
+    graph.forEachNode((n, a) => {{
+        const label = (customLabels[n] || a.hostname || n.replace("gw:","")).replace(/"/g,'""');
+        const ports = (a.ports || "").replace(/"/g,'""');
+        const hn = (a.hostname || "").replace(/"/g,'""');
+        nodesCSV += `"${{n}}","${{label}}","${{a.nodeType}}","${{a.subnet}}","${{ports}}","${{hn}}",${{Math.round(a.x)}},${{Math.round(a.y)}},"${{a.originalColor}}"\\n`;
+    }});
+    graph.forEachEdge((e, a, src, tgt) => {{
+        const etype = a.originalEdgeSize > 1 ? "route" : "subnet";
+        edgesCSV += `"${{src}}","${{tgt}}","${{etype}}"\\n`;
+    }});
+    const nBlob = new Blob([nodesCSV], {{type: "text/csv"}});
+    const eBlob = new Blob([edgesCSV], {{type: "text/csv"}});
+    const a1 = document.createElement("a");
+    a1.href = URL.createObjectURL(nBlob);
+    a1.download = "netmap_nodes.csv";
+    a1.click();
+    setTimeout(() => {{
+        const a2 = document.createElement("a");
+        a2.href = URL.createObjectURL(eBlob);
+        a2.download = "netmap_edges.csv";
+        a2.click();
+    }}, 500);
 }};
 
 // Auto-load saved layout or run force layout
