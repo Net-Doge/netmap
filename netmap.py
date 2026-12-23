@@ -597,20 +597,50 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     router_positions = {}
     if routes and gw_depth:
         depth_spacing = max(80, expand_footprint)
-        for depth in sorted(depth_rings.keys()):
-            ring_routers = depth_rings[depth]
-            y = depth * depth_spacing
-            # X: average X of target gateways, spread at same depth
-            sorted_routers = sorted(ring_routers, key=lambda r: sorted(router_targets[r]))
-            for ri, rip in enumerate(sorted_routers):
-                targets = router_targets[rip]
-                if targets:
-                    avg_x = sum(gw_positions.get(t, (0, 0))[0] for t in targets) / len(targets)
-                else:
-                    avg_x = 0
-                x_spread = 40
-                offset = (ri - len(sorted_routers) / 2) * x_spread
-                router_positions[rip] = (avg_x + offset, y)
+        # Position each router by interpolating along its route paths
+        # For each route: scanner(0,0) -> ... -> gateway(gx,gy)
+        # Router at depth d out of total_depth gets lerp(0, gx, d/total)
+        router_x_samples = defaultdict(list)
+        router_y_samples = defaultdict(list)
+        for subnet, rdata in routes.items():
+            hops = rdata["hops"]
+            route_routers = [h for h in hops if h in router_set]
+            gw = subnet_gw_id.get(subnet)
+            if not gw or gw not in gw_positions:
+                continue
+            gx, gy = gw_positions[gw]
+            total = len(route_routers) + 1
+            for di, hop in enumerate(route_routers):
+                t = (di + 1) / total
+                rx = t * gx
+                ry = (di + 1) * depth_spacing
+                router_x_samples[hop].append(rx)
+                router_y_samples[hop].append(ry)
+
+        for rip in router_set:
+            if rip in router_x_samples:
+                avg_x = sum(router_x_samples[rip]) / len(router_x_samples[rip])
+                avg_y = sum(router_y_samples[rip]) / len(router_y_samples[rip])
+                router_positions[rip] = (avg_x, avg_y)
+
+        # Deconflict: routers too close get spread apart
+        placed = list(router_positions.items())
+        for i in range(len(placed)):
+            for j in range(i + 1, len(placed)):
+                r1, (x1, y1) = placed[i]
+                r2, (x2, y2) = placed[j]
+                dx = x2 - x1
+                dy = y2 - y1
+                dist = math.sqrt(dx*dx + dy*dy)
+                if dist < 30:
+                    push = (30 - dist) / 2 + 1
+                    if abs(dx) < 1:
+                        dx = 1
+                    norm = math.sqrt(dx*dx + dy*dy)
+                    router_positions[r1] = (x1 - push * dx/norm, y1)
+                    router_positions[r2] = (x2 + push * dx/norm, y2)
+                    placed[i] = (r1, router_positions[r1])
+                    placed[j] = (r2, router_positions[r2])
     else:
         for depth in sorted(depth_rings.keys()):
             ring_routers = depth_rings[depth]
