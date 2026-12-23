@@ -646,111 +646,58 @@ def run_force_layout(data, iterations=500, scaling=30, gravity=0.5):
 
 
 def export_drawio(data, output_path):
-    """Export network map as draw.io XML."""
+    """Export network map as draw.io XML — collapsed view with subnet summaries."""
+    from collections import defaultdict as dd
     xml = ['<?xml version="1.0" encoding="UTF-8"?>',
-           '<mxfile><diagram name="netmap"><mxGraphModel background="#1a1a2e"><root>',
+           '<mxfile><diagram name="netmap"><mxGraphModel><root>',
            '<mxCell id="0"/><mxCell id="1" parent="0"/>']
-    cell_id = 2
-    node_ids = {}
-    scale = 3
+    cid = 2
+    nids = {}
+    scale = 4
 
     def esc(s):
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
-    # Subnet groups
-    group_ids = {}
-    for gw in data["gw_nodes"]:
-        sn = gw["subnet"]
-        hosts = data["subnet_hosts"].get(sn, [])
-        if not hosts: continue
-        gid = cell_id; cell_id += 1
-        group_ids[sn] = gid
-        all_x = [gw["x"]] + [gw["x"] + h["ox"] for h in hosts]
-        all_y = [gw["y"]] + [gw["y"] + h["oy"] for h in hosts]
-        pad = 20
-        gx = round((min(all_x) - pad) * scale)
-        gy = round((min(all_y) - pad) * scale)
-        gw_w = round((max(all_x) - min(all_x) + pad * 2) * scale)
-        gw_h = round((max(all_y) - min(all_y) + pad * 2) * scale)
-        col = gw["color"]
-        xml.append(f'<mxCell id="{gid}" value="{esc(sn)}" style="group;container=1;collapsible=1;'
-                   f'fillColor=none;strokeColor={col};strokeWidth=1;dashed=1;fontColor=#fff;fontSize=11;'
-                   f'verticalAlign=top;fontStyle=1;" vertex="1" parent="1">'
-                   f'<mxGeometry x="{gx}" y="{gy}" width="{gw_w}" height="{gw_h}" as="geometry"/></mxCell>')
+    shapes = {"gateway": "ellipse", "router": "shape=hexagon", "scanner": "shape=doubleCircle"}
 
-    shapes = {"gateway": "ellipse", "router": "shape=hexagon", "scanner": "shape=doubleCircle", "host": "rounded=1"}
-
-    # All nodes
-    all_nodes = list(data["gw_nodes"]) + list(data["scanner_nodes"]) + list(data["router_nodes"])
-    for gw in data["gw_nodes"]:
-        for h in data["subnet_hosts"].get(gw["subnet"], []):
-            node = dict(h)
-            node["x"] = gw["x"] + h["ox"]
-            node["y"] = gw["y"] + h["oy"]
-            all_nodes.append(node)
-
-    for n in all_nodes:
+    # Collapsed: gateways, routers, scanners only
+    for n in data["gw_nodes"] + data["scanner_nodes"] + data["router_nodes"]:
         nid = n["id"]
         x = round(n["x"] * scale)
         y = round(n["y"] * scale)
-        sz = max(16, round(n["size"] * 4))
+        sz = max(30, round(n["size"] * 6))
         col = n["color"]
         label = n.get("label", nid)
-        shape = shapes.get(n["nodeType"], "rounded=1")
-        style = (f'{shape};whiteSpace=wrap;fillColor={col};strokeColor=#333;fontColor=#fff;'
-                 f'fontSize=10;verticalAlign=bottom;spacingBottom=2;')
-        ports = ""
-        if n.get("ports"):
-            ports = "&#xa;" + esc(n["ports"])
+        shape = shapes.get(n["nodeType"], "ellipse")
+        extra = ""
+        if n["nodeType"] == "gateway":
+            hosts = data["subnet_hosts"].get(n["subnet"], [])
+            pc = dd(int)
+            for h in hosts:
+                for p in h.get("ports", "").split(", "):
+                    if p: pc[p] += 1
+            top = sorted(pc.items(), key=lambda x: -x[1])[:5]
+            if top:
+                extra = "&#xa;" + ", ".join(f"{p}({c})" for p, c in top)
+        style = f'{shape};whiteSpace=wrap;fillColor={col};strokeColor=#333;fontColor=#fff;fontSize=11;fontStyle=1;'
+        xml.append(f'<mxCell id="{cid}" value="{esc(label)}{extra}" style="{style}" '
+                   f'vertex="1" parent="1">'
+                   f'<mxGeometry x="{x - sz//2}" y="{y - sz//2}" width="{sz}" height="{sz}" as="geometry"/></mxCell>')
+        nids[nid] = cid
+        cid += 1
 
-        parent = "1"
-        sn = n.get("subnet", "")
-        if sn in group_ids and n["nodeType"] in ("host", "gateway"):
-            parent = str(group_ids[sn])
-            hosts = data["subnet_hosts"].get(sn, [])
-            gw_data = next((g for g in data["gw_nodes"] if g["subnet"] == sn), None)
-            if gw_data:
-                all_x = [gw_data["x"]] + [gw_data["x"] + h["ox"] for h in hosts]
-                all_y = [gw_data["y"]] + [gw_data["y"] + h["oy"] for h in hosts]
-                pad = 20
-                min_x = min(all_x)
-                min_y = min(all_y)
-                x = round((n["x"] - min_x + pad) * scale - sz / 2)
-                y = round((n["y"] - min_y + pad) * scale - sz / 2)
-        else:
-            x = x - sz // 2
-            y = y - sz // 2
-
-        xml.append(f'<mxCell id="{cell_id}" value="{esc(label)}{ports}" style="{style}" '
-                   f'vertex="1" parent="{parent}">'
-                   f'<mxGeometry x="{x}" y="{y}" width="{sz}" height="{sz}" as="geometry"/></mxCell>')
-        node_ids[nid] = cell_id
-        cell_id += 1
-
-    # Subnet edges (gw -> host)
-    for gw in data["gw_nodes"]:
-        for h in data["subnet_hosts"].get(gw["subnet"], []):
-            if gw["id"] in node_ids and h["id"] in node_ids:
-                xml.append(f'<mxCell id="{cell_id}" edge="1" source="{node_ids[gw["id"]]}" '
-                           f'target="{node_ids[h["id"]]}" parent="1" '
-                           f'style="strokeColor=#2a2a35;strokeWidth=1;rounded=1;">'
-                           f'<mxGeometry relative="1" as="geometry"/></mxCell>')
-                cell_id += 1
-
-    # Route edges
     for e in data["route_edges"]:
-        src, tgt = e["source"], e["target"]
-        if src in node_ids and tgt in node_ids:
-            xml.append(f'<mxCell id="{cell_id}" edge="1" source="{node_ids[src]}" '
-                       f'target="{node_ids[tgt]}" parent="1" '
+        s, t = e["source"], e["target"]
+        if s in nids and t in nids:
+            xml.append(f'<mxCell id="{cid}" edge="1" source="{nids[s]}" target="{nids[t]}" parent="1" '
                        f'style="strokeColor=#555566;strokeWidth=2;rounded=1;">'
                        f'<mxGeometry relative="1" as="geometry"/></mxCell>')
-            cell_id += 1
+            cid += 1
 
     xml.append('</root></mxGraphModel></diagram></mxfile>')
     with open(output_path, "w") as f:
         f.write("\n".join(xml))
-    return cell_id - 2
+    return cid - 2
 
 
 def export_csv(data, prefix):
