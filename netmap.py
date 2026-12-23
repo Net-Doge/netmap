@@ -1448,32 +1448,93 @@ document.getElementById("layout-file").onchange = (ev) => {{
 
 // Export draw.io
 document.getElementById("btn-export-drawio").onclick = () => {{
-    let xml = '<?xml version="1.0" encoding="UTF-8"?>\\n<mxfile>\\n<diagram name="netmap">\\n<mxGraphModel>\\n<root>\\n<mxCell id="0"/>\\n<mxCell id="1" parent="0"/>\\n';
+    let xml = '<?xml version="1.0" encoding="UTF-8"?>\\n<mxfile>\\n<diagram name="netmap">\\n<mxGraphModel dx="0" dy="0" grid="1" background="#1a1a2e">\\n<root>\\n<mxCell id="0"/>\\n<mxCell id="1" parent="0"/>\\n';
     let cellId = 2;
     const nodeIds = {{}};
-    const scale = 2;
+    const groupIds = {{}};
+    const scale = 3;
+
+    // Create subnet groups for expanded subnets
+    const subnets = Object.keys(SUBNET_HOSTS);
+    subnets.forEach(sn => {{
+        const gwId = "gw:" + sn;
+        if (!graph.hasNode(gwId)) return;
+        const ga = graph.getNodeAttributes(gwId);
+        const hosts = (SUBNET_HOSTS[sn] || []).filter(h => graph.hasNode(h.id));
+        const isExp = expanded.has(sn);
+        const col = ga.originalColor || "#666";
+
+        // Group container
+        const gid = cellId++;
+        groupIds[sn] = gid;
+        if (isExp && hosts.length > 0) {{
+            let minX = ga.x, maxX = ga.x, minY = ga.y, maxY = ga.y;
+            hosts.forEach(h => {{
+                const ha = graph.getNodeAttributes(h.id);
+                minX = Math.min(minX, ha.x); maxX = Math.max(maxX, ha.x);
+                minY = Math.min(minY, ha.y); maxY = Math.max(maxY, ha.y);
+            }});
+            const pad = 20;
+            const gx = Math.round((minX - pad) * scale);
+            const gy = Math.round((minY - pad) * scale);
+            const gw = Math.round((maxX - minX + pad * 2) * scale);
+            const gh = Math.round((maxY - minY + pad * 2) * scale);
+            xml += `<mxCell id="${{gid}}" value="${{sn}}" style="group;container=1;collapsible=1;fillColor=none;strokeColor=${{col}};strokeWidth=1;dashed=1;fontColor=#fff;fontSize=11;verticalAlign=top;fontStyle=1;" vertex="1" parent="1"><mxGeometry x="${{gx}}" y="${{gy}}" width="${{gw}}" height="${{gh}}" as="geometry"/></mxCell>\\n`;
+        }}
+    }});
+
+    // Export visible nodes using CURRENT positions and colors
     graph.forEachNode((n, a) => {{
-        const dd = renderer.getNodeDisplayData(n);
-        if (!dd) return;
         const x = Math.round(a.x * scale);
         const y = Math.round(a.y * scale);
-        const sz = Math.max(20, Math.round(a.originalSize * 4));
-        const col = a.originalColor || "#666";
-        const label = customLabels[n] || a.hostname || n.replace("gw:","");
-        let style = "rounded=1;whiteSpace=wrap;";
-        if (a.nodeType === "gateway") style = "ellipse;whiteSpace=wrap;";
-        else if (a.nodeType === "router") style = "shape=hexagon;whiteSpace=wrap;";
-        else if (a.nodeType === "scanner") style = "shape=doubleCircle;whiteSpace=wrap;";
-        style += `fillColor=${{col}};strokeColor=#333;fontColor=#fff;fontSize=10;`;
+        const curSize = graph.getNodeAttributes(n).size || a.originalSize;
+        const sz = Math.max(16, Math.round(curSize * 4));
+        const curColor = graph.getNodeAttributes(n).color || a.originalColor || "#666";
+        const label = graph.getNodeAttributes(n).label || customLabels[n] || a.hostname || n.replace("gw:","");
+
+        let shape = "ellipse";
+        if (a.nodeType === "host") shape = "rounded=1";
+        else if (a.nodeType === "router") shape = "shape=hexagon";
+        else if (a.nodeType === "scanner") shape = "shape=doubleCircle";
+        else if (a.nodeType === "gateway") shape = "ellipse";
+
+        const style = `${{shape}};whiteSpace=wrap;fillColor=${{curColor}};strokeColor=#333;fontColor=#fff;fontSize=10;verticalAlign=bottom;spacingBottom=2;labelPosition=center;align=center;`;
         const esc = label.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
-        const ports = a.ports ? "\\n" + a.ports.replace(/&/g,"&amp;").replace(/</g,"&lt;") : "";
-        xml += `<mxCell id="${{cellId}}" value="${{esc}}${{ports}}" style="${{style}}" vertex="1" parent="1"><mxGeometry x="${{x}}" y="${{y}}" width="${{sz}}" height="${{sz}}" as="geometry"/></mxCell>\\n`;
+
+        // Parent = subnet group if expanded and node belongs to it
+        let parent = "1";
+        const sn = a.subnet;
+        if (sn && groupIds[sn] && expanded.has(sn)) {{
+            parent = groupIds[sn];
+            const ga = graph.getNodeAttributes("gw:" + sn);
+            if (ga) {{
+                const pad = 20;
+                const hosts = (SUBNET_HOSTS[sn] || []).filter(h => graph.hasNode(h.id));
+                let minX = ga.x, minY = ga.y;
+                hosts.forEach(h => {{
+                    const ha = graph.getNodeAttributes(h.id);
+                    minX = Math.min(minX, ha.x);
+                    minY = Math.min(minY, ha.y);
+                }});
+                minX = Math.min(minX, ga.x);
+                minY = Math.min(minY, ga.y);
+                const relX = Math.round((a.x - minX + pad) * scale - sz/2);
+                const relY = Math.round((a.y - minY + pad) * scale - sz/2);
+                xml += `<mxCell id="${{cellId}}" value="${{esc}}" style="${{style}}" vertex="1" parent="${{parent}}"><mxGeometry x="${{relX}}" y="${{relY}}" width="${{sz}}" height="${{sz}}" as="geometry"/></mxCell>\\n`;
+                nodeIds[n] = cellId++;
+                return;
+            }}
+        }}
+        xml += `<mxCell id="${{cellId}}" value="${{esc}}" style="${{style}}" vertex="1" parent="1"><mxGeometry x="${{x - sz/2}}" y="${{y - sz/2}}" width="${{sz}}" height="${{sz}}" as="geometry"/></mxCell>\\n`;
         nodeIds[n] = cellId++;
     }});
+
+    // Edges with current colors
     graph.forEachEdge((e, a, src, tgt) => {{
         if (!(src in nodeIds) || !(tgt in nodeIds)) return;
-        const col = a.originalEdgeColor || "#555";
-        xml += `<mxCell id="${{cellId++}}" edge="1" source="${{nodeIds[src]}}" target="${{nodeIds[tgt]}}" parent="1" style="strokeColor=${{col}};strokeWidth=1;"><mxGeometry relative="1" as="geometry"/></mxCell>\\n`;
+        const curColor = graph.getEdgeAttributes(e).color || a.originalEdgeColor || "#555";
+        const curSize = graph.getEdgeAttributes(e).size || a.originalEdgeSize || 1;
+        xml += `<mxCell id="${{cellId++}}" edge="1" source="${{nodeIds[src]}}" target="${{nodeIds[tgt]}}" parent="1" style="strokeColor=${{curColor}};strokeWidth=${{Math.max(1, Math.round(curSize))}};rounded=1;"><mxGeometry relative="1" as="geometry"/></mxCell>\\n`;
     }});
     xml += '</root>\\n</mxGraphModel>\\n</diagram>\\n</mxfile>';
     const blob = new Blob([xml], {{type: "application/xml"}});
