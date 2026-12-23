@@ -572,6 +572,16 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     for rip, depth in router_depth.items():
         depth_rings[depth].append(rip)
 
+    # Identify last-hop routers — last real (non-???) hop before gateway
+    last_hop_set = set()
+    for subnet, rdata in (routes or {}).items():
+        hops = rdata["hops"]
+        resolved = [resolve_hop(h) for h in hops]
+        for h in reversed(resolved):
+            if not h.startswith("???:"):
+                last_hop_set.add(h)
+                break
+
     # Place last-hop routers close to their target gateways
     # Place earlier routers on inner rings with wide spread
     router_positions = {}
@@ -630,16 +640,6 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         angle = 2 * math.pi * ri / max(len(unplaced), 1)
         r = outer_radius * 0.3
         router_positions[rip] = (r * math.cos(angle), r * math.sin(angle))
-
-    # Identify last-hop routers — last real (non-???) hop before gateway
-    last_hop_set = set()
-    for subnet, rdata in (routes or {}).items():
-        hops = rdata["hops"]
-        resolved = [resolve_hop(h) for h in hops]
-        for h in reversed(resolved):
-            if not h.startswith("???:"):
-                last_hop_set.add(h)
-                break
 
     router_nodes = []
     for ri, rip in enumerate(sorted(router_set)):
