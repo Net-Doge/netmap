@@ -1222,8 +1222,19 @@ function expandSupernet(snId) {{
     const subs = snAttrs.subnets || [];
     const count = subs.length;
     supernetChildren[snId] = [];
-    // For each /24, find its last hop (hop right before the gateway)
-    // That last hop goes inside supernet. Everything before stays outside.
+    // Build hop-to-supernet map: which supernets does each hop appear in routes for?
+    const hopToSupernets = {{}};
+    Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
+        const parentSn = SUBNET_TO_SUPERNET[sn] || ("gw:" + sn);
+        if (!path) return;
+        path.forEach(hop => {{
+            if (hop.startsWith("gw:") || hop.startsWith("sn:") || hop.startsWith("???:")) return;
+            if (!hopToSupernets[hop]) hopToSupernets[hop] = new Set();
+            hopToSupernets[hop].add(parentSn);
+        }});
+    }});
+
+    // Internal = hop only appears in routes to THIS supernet's /24s
     const internalHops = new Set();
     const hopDepths = {{}};
     const subLastHop = {{}};
@@ -1231,16 +1242,19 @@ function expandSupernet(snId) {{
     subs.forEach(subnet => {{
         const path = SUBNET_ROUTES[subnet];
         if (!path || path.length === 0) return;
-        // Walk backwards, find last real router hop
-        for (let j = path.length - 1; j >= 0; j--) {{
-            const hop = path[j];
-            if (hop.startsWith("gw:") || hop.startsWith("sn:") || hop.startsWith("???:")) continue;
-            internalHops.add(hop);
-            subLastHop[subnet] = hop;
-            if (!hopDepths[hop]) hopDepths[hop] = new Set();
-            hopDepths[hop].add(j);
-            break;
-        }}
+        let lastReal = null;
+        path.forEach((hop, idx) => {{
+            if (hop.startsWith("gw:") || hop.startsWith("sn:") || hop.startsWith("???:")) return;
+            const serves = hopToSupernets[hop];
+            const exclusive = serves && serves.size === 1 && serves.has(snId);
+            if (exclusive) {{
+                internalHops.add(hop);
+                if (!hopDepths[hop]) hopDepths[hop] = new Set();
+                hopDepths[hop].add(idx);
+                lastReal = hop;
+            }}
+        }});
+        if (lastReal) subLastHop[subnet] = lastReal;
     }});
 
     // Detect load balancers: multiple internal hops at same depth
