@@ -813,6 +813,8 @@ function expandSubnet(subnet) {{
     }});
     expanded.add(subnet);
     graph.setNodeAttribute(gwId, "label", subnet + " [expanded]");
+    // Restore custom labels on newly created host nodes
+    hosts.forEach(h => {{ if (graph.hasNode(h.id) && customLabels[h.id]) applyCustomLabel(h.id); }});
     const q = searchInput.value.trim().toLowerCase();
     if (q) {{
         hosts.forEach(h => {{
@@ -1340,10 +1342,17 @@ function savePositions() {{
     graph.forEachNode((n, attrs) => {{
         pos[n] = {{x: attrs.x, y: attrs.y}};
     }});
+    pos.__expanded__ = [...expanded];
     return pos;
 }}
 
 function loadPositions(pos) {{
+    // Restore expanded subnets first so host nodes exist
+    if (pos.__expanded__) {{
+        pos.__expanded__.forEach(sn => {{
+            if (!expanded.has(sn)) expandSubnet(sn);
+        }});
+    }}
     graph.forEachNode((n, attrs) => {{
         if (pos[n]) {{
             graph.setNodeAttribute(n, "x", pos[n].x);
