@@ -378,7 +378,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     num_groups = len(supernets)
     num_routers = len(router_set)
     max_subnet_size = max(len(subnets[s]) for s in subnet_list) if subnet_list else 1
-    expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 18
+    expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 28
     outer_radius = max(200, num_groups * expand_footprint, num_routers * 8)
 
     gw_positions = {}
@@ -415,7 +415,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             "label": f"{subnet} ({host_count})",
             "x": gx,
             "y": gy,
-            "size": max(10, min(25, 8 + host_count // 5)),
+            "size": max(8, min(14, 6 + host_count // 20)),
             "color": subnet_colors[subnet],
             "subnet": subnet,
             "hostname": "",
@@ -426,14 +426,14 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
 
         host_list = []
         host_color = dim_color(subnet_colors[subnet], 0.55)
-        spacing = max(10, min(18, 6 + len(ips) // 15))
+        spacing = max(14, min(28, 10 + len(ips) // 10))
         rows_total = math.ceil(len(ips) / cols)
         for i, ip in enumerate(ips):
             ports = hosts[ip]
             port_str = ", ".join(f"{p}/{pr}" for p, pr in sorted(ports))
             hn = hostnames.get(ip, "")
             label = f"{hn} ({ip})" if hn else ip
-            size = max(4, min(14, 3 + len(ports) * 2))
+            size = max(3, min(7, 3 + len(ports)))
             col = i % cols
             row = i // cols
             ox = col * spacing - (cols * spacing) / 2
@@ -798,7 +798,7 @@ function expandSubnet(subnet) {{
                 const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q);
                 const baseColor = attrs.stale ? "#1a1a2e" : attrs.originalColor;
                 graph.setNodeAttribute(h.id, "color", match ? baseColor : "#222230");
-                graph.setNodeAttribute(h.id, "size", match ? attrs.originalSize * 1.5 : 1);
+                graph.setNodeAttribute(h.id, "size", match ? attrs.originalSize : 1);
             }}
         }});
     }}
@@ -1048,7 +1048,7 @@ searchInput.addEventListener("input", () => {{
         const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q);
         const baseColor = attrs.stale ? "#1a1a2e" : attrs.originalColor;
         graph.setNodeAttribute(node, "color", match ? baseColor : "#222230");
-        graph.setNodeAttribute(node, "size", match ? attrs.originalSize * 1.5 : 1);
+        graph.setNodeAttribute(node, "size", match ? attrs.originalSize : 1);
     }});
     // also search collapsed hosts and highlight their gateways
     Object.entries(SUBNET_HOSTS).forEach(([subnet, hosts]) => {{
@@ -1059,7 +1059,7 @@ searchInput.addEventListener("input", () => {{
         if (anyMatch) {{
             const attrs = graph.getNodeAttributes(gwId);
             graph.setNodeAttribute(gwId, "color", attrs.originalColor);
-            graph.setNodeAttribute(gwId, "size", attrs.originalSize * 1.5);
+            graph.setNodeAttribute(gwId, "size", attrs.originalSize);
         }}
     }});
 }});
