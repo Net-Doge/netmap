@@ -775,7 +775,7 @@ function expandSubnet(subnet) {{
     hosts.forEach(h => {{
         if (!graph.hasNode(h.id)) {{
             const isStale = h.stale || false;
-            const nodeColor = isStale ? "#443333" : h.color;
+            const nodeColor = isStale ? "#1a1a2e" : h.color;
             graph.addNode(h.id, {{
                 x: gwAttrs.x + h.ox, y: gwAttrs.y + h.oy,
                 size: h.size, color: nodeColor,
@@ -783,7 +783,7 @@ function expandSubnet(subnet) {{
                 ports: h.ports, port_count: h.port_count, sources: h.sources || "",
                 lastSeen: h.lastSeen || "",
                 nodeType: "host", originalColor: nodeColor, originalSize: h.size,
-                stale: isStale, borderColor: isStale ? "#ff3333" : null
+                stale: isStale, staleColor: isStale ? h.color : null
             }});
             try {{ graph.addEdge(gwId, h.id, {{color: "#2a2a35", size: 0.3}}); }} catch(ex) {{}}
         }}
@@ -796,7 +796,7 @@ function expandSubnet(subnet) {{
             if (graph.hasNode(h.id)) {{
                 const attrs = graph.getNodeAttributes(h.id);
                 const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q);
-                const baseColor = attrs.stale ? "#443333" : attrs.originalColor;
+                const baseColor = attrs.stale ? "#1a1a2e" : attrs.originalColor;
                 graph.setNodeAttribute(h.id, "color", match ? baseColor : "#222230");
                 graph.setNodeAttribute(h.id, "size", match ? attrs.originalSize * 1.5 : 1);
             }}
@@ -840,7 +840,7 @@ const renderer = new Sigma(graph, sigmaContainer, {{
     nodeReducer: (node, data) => {{
         const res = {{ ...data }};
         if (data.stale) {{
-            res.color = "#443333";
+            res.color = "#1a1a2e";
         }}
         if (activeFilter === "latest" && data.stale && data.nodeType === "host") {{
             res.hidden = true;
@@ -862,6 +862,17 @@ const renderer = new Sigma(graph, sigmaContainer, {{
     enableEdgeEvents: false,
     doubleClickZoomingDuration: 0,
     labelRenderer: (context, data, settings) => {{
+        if (data.stale) {{
+            const s = data.size * 0.7;
+            context.strokeStyle = data.staleColor || data.originalColor || "#ff3333";
+            context.lineWidth = 2;
+            context.beginPath();
+            context.moveTo(data.x - s, data.y - s);
+            context.lineTo(data.x + s, data.y + s);
+            context.moveTo(data.x + s, data.y - s);
+            context.lineTo(data.x - s, data.y + s);
+            context.stroke();
+        }}
         const size = settings.labelSize;
         const font = settings.labelFont;
         context.font = `${{size}}px ${{font}}`;
@@ -874,20 +885,6 @@ const renderer = new Sigma(graph, sigmaContainer, {{
 }});
 
 
-// Draw stale rings on labels canvas layer
-renderer.on("afterRender", () => {{
-    const ctx = renderer.getCanvases().labels.getContext("2d");
-    graph.forEachNode((node, attrs) => {{
-        if (!attrs.stale) return;
-        const dd = renderer.getNodeDisplayData(node);
-        if (!dd || dd.hidden) return;
-        ctx.beginPath();
-        ctx.arc(dd.x, dd.y, dd.size + 3, 0, Math.PI * 2);
-        ctx.strokeStyle = "#ff3333";
-        ctx.lineWidth = 2;
-        ctx.stroke();
-    }});
-}});
 
 // Last Seen filter
 document.getElementById("filter-scan").onchange = (e) => {{
@@ -1031,7 +1028,7 @@ renderer.on("clickStage", () => {{
     infoDiv.style.display = "none";
     if (searchInput.value.trim()) return;
     graph.forEachNode((node, attrs) => {{
-        const c = attrs.stale ? "#443333" : attrs.originalColor;
+        const c = attrs.stale ? "#1a1a2e" : attrs.originalColor;
         graph.setNodeAttribute(node, "color", c);
         graph.setNodeAttribute(node, "size", attrs.originalSize);
     }});
@@ -1041,7 +1038,7 @@ searchInput.addEventListener("input", () => {{
     const q = searchInput.value.trim().toLowerCase();
     if (!q) {{
         graph.forEachNode((node, attrs) => {{
-            const c = attrs.stale ? "#443333" : attrs.originalColor;
+            const c = attrs.stale ? "#1a1a2e" : attrs.originalColor;
             graph.setNodeAttribute(node, "color", c);
             graph.setNodeAttribute(node, "size", attrs.originalSize);
         }});
@@ -1049,7 +1046,7 @@ searchInput.addEventListener("input", () => {{
     }}
     graph.forEachNode((node, attrs) => {{
         const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q);
-        const baseColor = attrs.stale ? "#443333" : attrs.originalColor;
+        const baseColor = attrs.stale ? "#1a1a2e" : attrs.originalColor;
         graph.setNodeAttribute(node, "color", match ? baseColor : "#222230");
         graph.setNodeAttribute(node, "size", match ? attrs.originalSize * 1.5 : 1);
     }});
