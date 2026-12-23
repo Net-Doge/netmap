@@ -1428,15 +1428,22 @@ function expandSupernet(snId) {{
     const activeHops = Object.keys(hopToSubs);
     const allChildNodes = [];
 
-    // Fan layout: hops in a row below supernet, /24s in columns below each hop
-    const hopGap = 55;
-    const totalHopW = (activeHops.length - 1) * hopGap;
+    // Fan layout: hops in a row, spaced by their subnet footprints
+    const hopWidths = activeHops.map(hop => {{
+        const ms = hopToSubs[hop] || [];
+        return ms.reduce((a, s) => a + 16 * 3 + 5, 0) + 10;
+    }});
+    const totalHopFootprint = hopWidths.reduce((a, w) => a + w, 0);
+    const hopGap = totalHopFootprint > 0 ? 0 : 55;
+    const totalHopW = hopWidths.reduce((a, w) => a + w, 0);
     const hopY = snAttrs.y - 8;
+    let hopX = snAttrs.x - totalHopW / 2;
 
     activeHops.forEach((hop, hi) => {{
         const router = ROUTERS.find(r => r.id === hop);
         if (!router || graph.hasNode(hop)) return;
-        const hx = snAttrs.x - totalHopW / 2 + hi * hopGap;
+        const hx = hopX + hopWidths[hi] / 2;
+        hopX += hopWidths[hi];
         const isLb = lbHops.has(hop);
         const lbl = isLb ? `LB: ${{router.label || hop}}` : (router.label || hop);
         graph.addNode(hop, {{
@@ -1451,18 +1458,22 @@ function expandSupernet(snId) {{
         supernetChildren[snId].push(hop);
         allChildNodes.push({{id: hop, x: hx, y: hopY}});
 
-        // /24s in compact grid below this hop
+        // /24s in row below this hop, spaced by each subnet's host grid width
         const mySubs = hopToSubs[hop];
-        const subCols = Math.max(1, Math.ceil(Math.sqrt(mySubs.length)));
-        const subGap = 55;
-        const subTotalW = (subCols - 1) * subGap;
+        // Calculate per-subnet width: 16 cols * 3px spacing + padding
+        const subWidths = mySubs.map(s => {{
+            const hc = (SUBNET_HOSTS[s] || []).length;
+            const rows = Math.ceil(hc / 16);
+            return {{w: 16 * 3 + 5, h: rows * 3 + 5}};
+        }});
+        const totalSubW = subWidths.reduce((a, s) => a + s.w, 0);
+        let subX = hx - totalSubW / 2;
         mySubs.forEach((subnet, si) => {{
             const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
             if (!gwData || graph.hasNode(gwData.id)) return;
-            const col = si % subCols;
-            const row = Math.floor(si / subCols);
-            const gx = hx - subTotalW / 2 + col * subGap;
-            const gy = hopY - 7 - row * 55;
+            const gx = subX + subWidths[si].w / 2;
+            const gy = hopY - 7;
+            subX += subWidths[si].w;
             graph.addNode(gwData.id, {{
                 x: gx, y: gy, size: gwData.size, color: gwData.color,
                 label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
@@ -1478,15 +1489,18 @@ function expandSupernet(snId) {{
     // No-hop /24s directly below supernet
     if (noHopSubs.length > 0) {{
         const nhCols = Math.max(1, Math.ceil(Math.sqrt(noHopSubs.length)));
-        const nhGap = 55;
-        const nhTotalW = (nhCols - 1) * nhGap;
+        const nhWidths = noHopSubs.map(s => {{
+            const hc = (SUBNET_HOSTS[s] || []).length;
+            return {{w: 16 * 3 + 5}};
+        }});
+        const nhTotalW = nhWidths.reduce((a, s) => a + s.w, 0);
+        let nhX = snAttrs.x - nhTotalW / 2;
         noHopSubs.forEach((subnet, si) => {{
             const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
             if (!gwData || graph.hasNode(gwData.id)) return;
-            const col = si % nhCols;
-            const row = Math.floor(si / nhCols);
-            const gx = snAttrs.x - nhTotalW / 2 + col * nhGap;
-            const gy = hopY - 7 - row * 55;
+            const gx = nhX + nhWidths[si].w / 2;
+            const gy = hopY - 7;
+            nhX += nhWidths[si].w;
             graph.addNode(gwData.id, {{
                 x: gx, y: gy, size: gwData.size, color: gwData.color,
                 label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
