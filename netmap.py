@@ -579,7 +579,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     subnet_hosts = {}
     for subnet in subnet_list:
         ips = sorted(subnets[subnet], key=lambda ip: [int(x) for x in ip.split(".")])
-        cols = 16
+        cols = 8
         gw_id = f"gw:{subnet}"
         subnet_gw_id[subnet] = gw_id
         gx, gy = gw_positions.get(subnet, (0, 0))
@@ -1431,7 +1431,7 @@ function expandSupernet(snId) {{
     // Fan layout: hops in a row, spaced by their subnet footprints
     const hopWidths = activeHops.map(hop => {{
         const ms = hopToSubs[hop] || [];
-        return ms.reduce((a, s) => a + 16 * 3 + 5, 0) + 10;
+        return ms.reduce((a, s) => a + 8 * 3 + 5, 0) + 10;
     }});
     const totalHopFootprint = hopWidths.reduce((a, w) => a + w, 0);
     const hopGap = totalHopFootprint > 0 ? 0 : 55;
@@ -1463,8 +1463,8 @@ function expandSupernet(snId) {{
         // Calculate per-subnet width: 16 cols * 3px spacing + padding
         const subWidths = mySubs.map(s => {{
             const hc = (SUBNET_HOSTS[s] || []).length;
-            const rows = Math.ceil(hc / 16);
-            return {{w: 16 * 3 + 5, h: rows * 3 + 5}};
+            const rows = Math.ceil(hc / 8);
+            return {{w: 8 * 3 + 5, h: rows * 3 + 5}};
         }});
         const totalSubW = subWidths.reduce((a, s) => a + s.w, 0);
         let subX = hx - totalSubW / 2;
@@ -1491,7 +1491,7 @@ function expandSupernet(snId) {{
         const nhCols = Math.max(1, Math.ceil(Math.sqrt(noHopSubs.length)));
         const nhWidths = noHopSubs.map(s => {{
             const hc = (SUBNET_HOSTS[s] || []).length;
-            return {{w: 16 * 3 + 5}};
+            return {{w: 8 * 3 + 5}};
         }});
         const nhTotalW = nhWidths.reduce((a, s) => a + s.w, 0);
         let nhX = snAttrs.x - nhTotalW / 2;
