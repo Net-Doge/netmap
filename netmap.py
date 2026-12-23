@@ -13,13 +13,11 @@ import subprocess
 import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
 
 
 def parse_masscan_json(path):
-    """Parse masscan JSON output. Returns dict of ip -> list of (port, proto), and ip -> timestamp."""
+    """Parse masscan JSON output. Returns dict of ip -> list of (port, proto)."""
     hosts = defaultdict(list)
-    timestamps = {}
     with open(path) as f:
         raw = f.read().rstrip().rstrip(",")
         if not raw.endswith("]"):
@@ -27,20 +25,14 @@ def parse_masscan_json(path):
         data = json.loads(raw)
     for entry in data:
         ip = entry.get("ip", "")
-        ts = entry.get("timestamp", "")
-        if ts and ip:
-            ts_int = int(ts) if isinstance(ts, (int, float)) else int(ts)
-            if ip not in timestamps or ts_int > timestamps[ip]:
-                timestamps[ip] = ts_int
         for p in entry.get("ports", []):
             hosts[ip].append((p.get("port", 0), p.get("proto", "tcp")))
-    return dict(hosts), timestamps
+    return dict(hosts)
 
 
 def parse_masscan_xml(path):
     """Parse masscan XML (nmap-compatible) output."""
     hosts = defaultdict(list)
-    timestamps = {}
     tree = ET.parse(path)
     root = tree.getroot()
     for host in root.iter("host"):
@@ -50,11 +42,6 @@ def parse_masscan_xml(path):
         if addr_el is None:
             continue
         ip = addr_el.get("addr", "")
-        endtime = host.get("endtime", "")
-        if endtime and ip:
-            ts_int = int(endtime)
-            if ip not in timestamps or ts_int > timestamps[ip]:
-                timestamps[ip] = ts_int
         for port in host.iter("port"):
             portid = int(port.get("portid", 0))
             proto = port.get("protocol", "tcp")
@@ -62,11 +49,11 @@ def parse_masscan_xml(path):
             if state is not None and state.get("state") != "open":
                 continue
             hosts[ip].append((portid, proto))
-    return dict(hosts), timestamps
+    return dict(hosts)
 
 
 def parse_masscan(path):
-    """Auto-detect format and parse. Returns (hosts_dict, timestamps_dict)."""
+    """Auto-detect format and parse."""
     with open(path) as f:
         head = f.read(512).strip()
     if head.startswith("[") or head.startswith("{"):
@@ -145,34 +132,30 @@ def _dig_resolve(ip, srv, timeout=2, source=None):
     return ""
 
 
-def resolve_all(ips, workers=100, timeout=2, dns_servers=None, local_ips=None, verbose=False, debug=False):
+def resolve_all(ips, workers=100, timeout=2, dns_servers=None, local_ips=None):
     hostnames = {ip: "" for ip in ips}
     total = len(ips)
-    _vp = print if verbose else (lambda *a, **k: None)
-    _dp = print if debug else (lambda *a, **k: None)
 
     done = 0
-    _vp(f"    System resolver for {total} hosts...")
+    print(f"    System resolver for {total} hosts...")
     socket.setdefaulttimeout(timeout)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         def _sys_resolve(ip):
             try:
-                return ip, socket.gethostbyaddr(ip)[0], None
-            except (socket.herror, socket.timeout, OSError) as e:
-                return ip, "", str(e)
+                return ip, socket.gethostbyaddr(ip)[0]
+            except (socket.herror, socket.timeout, OSError):
+                return ip, ""
         futures = {pool.submit(_sys_resolve, ip): ip for ip in ips}
         for f in as_completed(futures):
-            ip, name, err = f.result()
+            ip, name = f.result()
             if name:
                 hostnames[ip] = name
-            elif err:
-                _dp(f"    [DNS ERR] {ip}: {err}")
             done += 1
-            if verbose and (done % 500 == 0 or done == total):
+            if done % 500 == 0 or done == total:
                 print(f"    [{done}/{total}] queried...")
     socket.setdefaulttimeout(None)
     sys_resolved = sum(1 for v in hostnames.values() if v)
-    _vp(f"    {sys_resolved} resolved from system resolver")
+    print(f"    {sys_resolved} resolved from system resolver")
 
     if dns_servers:
         for srv in dns_servers:
@@ -181,28 +164,22 @@ def resolve_all(ips, workers=100, timeout=2, dns_servers=None, local_ips=None, v
                 break
             src = pick_source(srv, local_ips) if local_ips else None
             if src:
-                _vp(f"    Trying DNS {srv} (via {src}) for {len(unresolved)} remaining...")
+                print(f"    Trying DNS {srv} (via {src}) for {len(unresolved)} remaining...")
             else:
-                _vp(f"    Trying DNS {srv} for {len(unresolved)} remaining...")
+                print(f"    Trying DNS {srv} for {len(unresolved)} remaining...")
             done = 0
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = {pool.submit(_dig_resolve, ip, srv, timeout, src): ip for ip in unresolved}
                 for f in as_completed(futures):
                     ip = futures[f]
-                    try:
-                        name = f.result()
-                    except Exception as e:
-                        _dp(f"    [DIG ERR] {ip} @{srv}: {e}")
-                        name = ""
+                    name = f.result()
                     if name:
                         hostnames[ip] = name
-                    elif debug:
-                        _dp(f"    [DIG FAIL] {ip} @{srv}: no result")
                     done += 1
-                    if verbose and (done % 500 == 0 or done == len(unresolved)):
+                    if done % 500 == 0 or done == len(unresolved):
                         print(f"    [{done}/{len(unresolved)}] queried...")
             resolved_this = sum(1 for ip in unresolved if hostnames[ip])
-            _vp(f"    {resolved_this} resolved from {srv}")
+            print(f"    {resolved_this} resolved from {srv}")
 
     return hostnames
 
@@ -272,9 +249,7 @@ def pick_source(target_ip, local_ips):
     return None
 
 
-def trace_subnets(subnets, workers=20, timeout=2, max_hops=30, local_ips=None, verbose=False, debug=False):
-    _vp = print if verbose else (lambda *a, **k: None)
-    _dp = print if debug else (lambda *a, **k: None)
+def trace_subnets(subnets, workers=20, timeout=2, max_hops=30, local_ips=None):
     targets = {}
     for subnet, ips in subnets.items():
         targets[subnet] = sorted(ips)[0]
@@ -284,9 +259,9 @@ def trace_subnets(subnets, workers=20, timeout=2, max_hops=30, local_ips=None, v
     done = 0
     nic_count = len(local_ips) if local_ips else 0
     if nic_count > 1:
-        _vp(f"    Tracing {total} subnets ({workers} threads, {nic_count} NICs)...")
+        print(f"    Tracing {total} subnets ({workers} threads, {nic_count} NICs)...")
     else:
-        _vp(f"    Tracing {total} subnets ({workers} threads)...")
+        print(f"    Tracing {total} subnets ({workers} threads)...")
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {}
         for subnet, ip in targets.items():
@@ -294,17 +269,10 @@ def trace_subnets(subnets, workers=20, timeout=2, max_hops=30, local_ips=None, v
             futures[pool.submit(trace_host, ip, timeout, max_hops, src)] = subnet
         for f in as_completed(futures):
             subnet = futures[f]
-            try:
-                ip, hops = f.result()
-                all_routes[subnet] = {"target": ip, "hops": hops}
-                if not hops:
-                    _dp(f"    [TRACE EMPTY] {subnet}: no hops returned")
-                else:
-                    _dp(f"    [TRACE OK] {subnet}: {len(hops)} hops")
-            except Exception as e:
-                _dp(f"    [TRACE ERR] {subnet}: {e}")
+            ip, hops = f.result()
+            all_routes[subnet] = {"target": ip, "hops": hops}
             done += 1
-            if verbose and (done % 20 == 0 or done == total):
+            if done % 20 == 0 or done == total:
                 print(f"    [{done}/{total}] traced...")
 
     return all_routes
@@ -332,22 +300,13 @@ def hsl_to_hex(h, s, l):
     return "#{:02x}{:02x}{:02x}".format(int((r+m)*255), int((g+m)*255), int((b+m)*255))
 
 
-def dim_color(hex_color, factor=0.6):
-    """Dim a hex color by multiplying RGB channels."""
-    hex_color = hex_color.lstrip("#")
-    r = int(int(hex_color[0:2], 16) * factor)
-    g = int(int(hex_color[2:4], 16) * factor)
-    b = int(int(hex_color[4:6], 16) * factor)
-    return f"#{r:02x}{g:02x}{b:02x}"
-
-
 def color_for_subnet(subnet):
     h = int(hashlib.md5(subnet.encode()).hexdigest()[:6], 16)
     hue = h % 360
     return hsl_to_hex(hue, 70, 55)
 
 
-def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags, output_path):
+def build_html(hosts, hostnames, routes, host_sources, scanner_ips, output_path):
     """Generate standalone HTML with sigma.js network map."""
     subnets = defaultdict(list)
     for ip in hosts:
@@ -377,9 +336,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
 
     num_groups = len(supernets)
     num_routers = len(router_set)
-    max_subnet_size = max(len(subnets[s]) for s in subnet_list) if subnet_list else 1
-    expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 18
-    outer_radius = max(200, num_groups * expand_footprint, num_routers * 8)
+    outer_radius = max(120, num_groups * 30, num_routers * 5)
 
     gw_positions = {}
     gi = 0
@@ -391,9 +348,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         if len(subs) == 1:
             gw_positions[subs[0]] = (gcx, gcy)
         else:
-            max_in_group = max(len(subnets[s]) for s in subs)
-            group_footprint = math.ceil(math.sqrt(max_in_group)) * 18
-            cluster_radius = max(group_footprint, len(subs) * group_footprint // 2)
+            cluster_radius = max(12, len(subs) * 6)
             for si, subnet in enumerate(sorted(subs)):
                 sub_angle = 2 * math.pi * si / len(subs) + group_angle
                 sx = gcx + cluster_radius * math.cos(sub_angle)
@@ -425,41 +380,28 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         })
 
         host_list = []
-        host_color = dim_color(subnet_colors[subnet], 0.55)
         spacing = max(10, min(18, 6 + len(ips) // 15))
-        rows_total = math.ceil(len(ips) / cols)
         for i, ip in enumerate(ips):
             ports = hosts[ip]
             port_str = ", ".join(f"{p}/{pr}" for p, pr in sorted(ports))
             hn = hostnames.get(ip, "")
             label = f"{hn} ({ip})" if hn else ip
             size = max(4, min(14, 3 + len(ports) * 2))
-            col = i % cols
-            row = i // cols
-            ox = col * spacing - (cols * spacing) / 2
-            oy = -((row + 1) * spacing)
+            ox = (i % cols) * spacing - (cols * spacing) / 2
+            oy = (i // cols) * spacing + spacing * 2
             sources = sorted(host_sources.get(ip, []))
-            stale = ip not in latest_hosts and len(scan_times) > 1
-            src_times = []
-            for s in sources:
-                if s in scan_times:
-                    src_times.append(f"{s} ({datetime.fromtimestamp(scan_times[s]).strftime('%Y-%m-%d %H:%M')})")
-                else:
-                    src_times.append(s)
             host_list.append({
                 "id": ip,
                 "label": label,
                 "ox": ox,
                 "oy": oy,
                 "size": size,
-                "color": host_color,
+                "color": subnet_colors[subnet],
                 "subnet": subnet,
                 "hostname": hn,
                 "ports": port_str,
                 "port_count": len(ports),
-                "sources": ", ".join(src_times),
-                "stale": stale,
-                "lastSeen": datetime.fromtimestamp(host_timestamps[ip]).strftime('%Y-%m-%d %H:%M:%S') if ip in host_timestamps else "",
+                "sources": ", ".join(sources),
                 "nodeType": "host",
             })
         subnet_hosts[subnet] = host_list
@@ -515,20 +457,6 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             for i in range(len(resolved) - 1):
                 if resolved[i] != resolved[i+1]:
                     route_edges.append({"source": resolved[i], "target": resolved[i+1]})
-
-    subnet_routes = {}
-    if routes:
-        for subnet, rdata in routes.items():
-            hops = rdata["hops"]
-            resolved = [resolve_hop(h) for h in hops]
-            path = []
-            for h in resolved:
-                if not path or path[-1] != h:
-                    path.append(h)
-            gw = subnet_gw_id.get(subnet)
-            if gw:
-                path.append(gw)
-            subnet_routes[subnet] = path
 
     router_depth = {}
     router_targets = defaultdict(set)
@@ -588,16 +516,13 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         hn = hostnames.get(rip, "")
         label = f"{hn} ({rip})" if hn else rip
         rx, ry = router_positions.get(rip, (0, 0))
-        depth = router_depth.get(rip, 0)
-        rcolor = "#44ddff" if depth == 1 else "#555566"
-        rsize = 14 if depth == 1 else 8
         router_nodes.append({
             "id": rip,
             "label": label,
             "x": rx,
             "y": ry,
-            "size": rsize,
-            "color": rcolor,
+            "size": 12,
+            "color": "#ff8844",
             "subnet": subnet_of(rip),
             "hostname": hn,
             "ports": "",
@@ -676,26 +601,6 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
 </head>
 <body>
 <div id="container"></div>
-<div id="settings-wrap" style="position:fixed;top:10px;right:10px;z-index:25">
-    <button id="btn-settings" class="ctrl-btn" style="font-size:18px;padding:6px 10px;background:rgba(20,20,35,0.85)">&#9881;</button>
-    <div id="settings-menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:#161620;border:1px solid #3a3a4a;border-radius:5px;padding:6px;z-index:30;min-width:160px">
-        <button id="btn-expand-all" class="ctrl-btn" style="width:100%;margin-bottom:4px">Expand All</button>
-        <button id="btn-collapse-all" class="ctrl-btn" style="width:100%;margin-bottom:4px">Collapse All</button>
-        <button id="btn-layout" class="ctrl-btn" style="width:100%;margin-bottom:4px">Auto Layout</button>
-        <button id="btn-save" class="ctrl-btn" style="width:100%;margin-bottom:4px">Save Layout</button>
-        <button id="btn-load" class="ctrl-btn" style="width:100%;margin-bottom:4px">Load Layout</button>
-        <button id="btn-clear" class="ctrl-btn" style="width:100%">Clear Layout</button>
-        <input type="file" id="layout-file" style="display:none" accept=".json">
-        <div style="margin-top:6px;border-top:1px solid #3a3a4a;padding-top:6px">
-            <label style="color:#aaa;font-size:11px;display:block;margin-bottom:3px">Last Seen Filter</label>
-            <select id="filter-scan" class="ctrl-btn" style="width:100%;background:#1a1a2e;color:#ccc;border:1px solid #3a3a4a;padding:4px">
-                <option value="all">All Hosts</option>
-                <option value="latest">Latest Scan Only</option>
-                <option value="stale">Stale Only</option>
-            </select>
-        </div>
-    </div>
-</div>
 <div id="panel">
     <h2>NETMAP</h2>
     <input id="search" type="text" placeholder="Search IP or port..." autocomplete="off">
@@ -704,19 +609,23 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         Open ports: <span>{total_ports}</span><br>
         Subnets: <span>{len(subnet_list)}</span><br>
         Routers: <span>{total_routers}</span><br>
-        Routes: <span>{len(route_edges)}</span><br>
-        DNS resolved: <span>{sum(1 for v in hostnames.values() if v)}/{total_hosts}</span>
+        Routes: <span>{len(route_edges)}</span>
     </div>
     <div id="info">
         <h3 id="info-ip"></h3>
         <div id="info-hostname" style="color:#8a8aff;font-size:12px;margin-bottom:4px"></div>
         <div class="subnet-tag" id="info-subnet"></div>
-        <div style="margin-top:6px">
-            <input id="info-label" type="text" placeholder="add custom label..." style="width:100%;padding:4px 8px;background:#0a0a14;border:1px solid #2a2a3a;border-radius:4px;color:#e0e0e8;font-family:inherit;font-size:12px;outline:none">
-        </div>
         <div class="ports" id="info-ports" style="margin-top:8px"></div>
         <div id="info-sources" style="color:#888;font-size:11px;margin-top:6px"></div>
-        <button id="btn-trace" style="margin-top:8px;padding:4px 12px;background:#2a2a4a;border:1px solid #4a4a6a;border-radius:4px;color:#88aaff;cursor:pointer;font-family:inherit;font-size:12px">Trace Route</button>
+    </div>
+    <div id="controls" style="margin-top:8px;display:flex;gap:6px">
+        <button id="btn-expand-all" class="ctrl-btn">Expand All</button>
+        <button id="btn-collapse-all" class="ctrl-btn">Collapse All</button>
+        <button id="btn-layout" class="ctrl-btn">Auto Layout</button>
+        <button id="btn-save" class="ctrl-btn">Save Layout</button>
+        <button id="btn-load" class="ctrl-btn">Load Layout</button>
+        <button id="btn-clear" class="ctrl-btn">Clear Layout</button>
+        <input type="file" id="layout-file" style="display:none" accept=".json">
     </div>
     <div id="legend"></div>
 </div>
@@ -733,20 +642,6 @@ const SUBNET_HOSTS = {json.dumps(subnet_hosts, separators=(',', ':'))};
 const ROUTERS = {json.dumps(router_nodes, separators=(',', ':'))};
 const SCANNERS = {json.dumps(scanner_nodes, separators=(',', ':'))};
 const ROUTE_EDGES = {json.dumps(route_edges, separators=(',', ':'))};
-const SUBNET_ROUTES = {json.dumps(subnet_routes, separators=(',', ':'))};
-const SCAN_TIMES = {json.dumps({t: datetime.fromtimestamp(mt).strftime('%Y-%m-%d %H:%M') for t, mt in scan_times.items()}, separators=(',', ':'))};
-const LATEST_TAGS = {json.dumps(sorted(latest_tags), separators=(',', ':'))};
-
-let activeFilter = "all";
-
-const settingsBtn = document.getElementById("btn-settings");
-const settingsMenu = document.getElementById("settings-menu");
-settingsBtn.onclick = (e) => {{
-    e.stopPropagation();
-    settingsMenu.style.display = settingsMenu.style.display === "none" ? "block" : "none";
-}};
-document.addEventListener("click", () => {{ settingsMenu.style.display = "none"; }});
-settingsMenu.addEventListener("click", (e) => {{ e.stopPropagation(); }});
 
 const graph = new graphology.Graph({{multi: false, allowSelfLoops: false, type: "directed"}});
 const expanded = new Set();
@@ -782,7 +677,7 @@ SCANNERS.forEach(sc => {{
 
 ROUTE_EDGES.forEach(e => {{
     if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
-        try {{ graph.addEdge(e.source, e.target, {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5}}); }} catch(ex) {{}}
+        try {{ graph.addEdge(e.source, e.target, {{color: "#cc6633", size: 2.5}}); }} catch(ex) {{}}
     }}
 }});
 
@@ -793,34 +688,18 @@ function expandSubnet(subnet) {{
     const hosts = SUBNET_HOSTS[subnet] || [];
     hosts.forEach(h => {{
         if (!graph.hasNode(h.id)) {{
-            const isStale = h.stale || false;
-            const nodeColor = isStale ? "#1a1a2e" : h.color;
             graph.addNode(h.id, {{
                 x: gwAttrs.x + h.ox, y: gwAttrs.y + h.oy,
-                size: h.size, color: nodeColor,
+                size: h.size, color: h.color,
                 label: h.label, hostname: h.hostname || "", subnet: h.subnet,
                 ports: h.ports, port_count: h.port_count, sources: h.sources || "",
-                lastSeen: h.lastSeen || "",
-                nodeType: "host", originalColor: nodeColor, originalSize: h.size,
-                stale: isStale, staleColor: isStale ? h.color : null
+                nodeType: "host", originalColor: h.color, originalSize: h.size
             }});
-            try {{ graph.addEdge(gwId, h.id, {{color: "#2a2a35", size: 0.3, originalEdgeColor: "#2a2a35", originalEdgeSize: 0.3}}); }} catch(ex) {{}}
+            try {{ graph.addEdge(gwId, h.id, {{color: "#2a2a35", size: 0.3}}); }} catch(ex) {{}}
         }}
     }});
     expanded.add(subnet);
     graph.setNodeAttribute(gwId, "label", subnet + " [expanded]");
-    const q = searchInput.value.trim().toLowerCase();
-    if (q) {{
-        hosts.forEach(h => {{
-            if (graph.hasNode(h.id)) {{
-                const attrs = graph.getNodeAttributes(h.id);
-                const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q);
-                const baseColor = attrs.stale ? "#1a1a2e" : attrs.originalColor;
-                graph.setNodeAttribute(h.id, "color", match ? baseColor : "#222230");
-                graph.setNodeAttribute(h.id, "size", match ? attrs.originalSize : 1);
-            }}
-        }});
-    }}
 }}
 
 function collapseSubnet(subnet) {{
@@ -856,19 +735,6 @@ let isDragging = false;
 const sigmaContainer = document.getElementById("container");
 
 const renderer = new Sigma(graph, sigmaContainer, {{
-    nodeReducer: (node, data) => {{
-        const res = {{ ...data }};
-        if (data.stale) {{
-            res.color = "#1a1a2e";
-        }}
-        if (activeFilter === "latest" && data.stale && data.nodeType === "host") {{
-            res.hidden = true;
-        }}
-        if (activeFilter === "stale" && !data.stale && data.nodeType === "host") {{
-            res.hidden = true;
-        }}
-        return res;
-    }},
     renderLabels: true,
     labelRenderedSizeThreshold: 6,
     labelColor: {{ color: "#dddddd" }},
@@ -881,17 +747,6 @@ const renderer = new Sigma(graph, sigmaContainer, {{
     enableEdgeEvents: false,
     doubleClickZoomingDuration: 0,
     labelRenderer: (context, data, settings) => {{
-        if (data.stale) {{
-            const s = data.size * 0.7;
-            context.strokeStyle = data.staleColor || data.originalColor || "#ff3333";
-            context.lineWidth = 2;
-            context.beginPath();
-            context.moveTo(data.x - s, data.y - s);
-            context.lineTo(data.x + s, data.y + s);
-            context.moveTo(data.x + s, data.y - s);
-            context.lineTo(data.x - s, data.y + s);
-            context.stroke();
-        }}
         const size = settings.labelSize;
         const font = settings.labelFont;
         context.font = `${{size}}px ${{font}}`;
@@ -902,14 +757,6 @@ const renderer = new Sigma(graph, sigmaContainer, {{
     }},
     hoverRenderer: () => {{}},
 }});
-
-
-
-// Last Seen filter
-document.getElementById("filter-scan").onchange = (e) => {{
-    activeFilter = e.target.value;
-    renderer.refresh();
-}};
 
 // Disable sigma double-click zoom
 renderer.getMouseCaptor().on("doubleClick", (e) => {{
@@ -927,28 +774,9 @@ sigmaContainer.addEventListener("dblclick", (e) => {{
     }}
 }});
 
-// Custom labels — stored in localStorage
-const labelsKey = "netmap_labels_" + graphHash;
-let customLabels = {{}};
-try {{ customLabels = JSON.parse(localStorage.getItem(labelsKey)) || {{}}; }} catch(e) {{}}
-function saveLabels() {{ localStorage.setItem(labelsKey, JSON.stringify(customLabels)); }}
-function applyCustomLabel(nodeId) {{
-    if (!graph.hasNode(nodeId)) return;
-    const attrs = graph.getNodeAttributes(nodeId);
-    const cl = customLabels[nodeId];
-    const base = attrs.hostname ? `${{attrs.hostname}} (${{nodeId.replace("gw:","") }})` : nodeId.replace("gw:","");
-    graph.setNodeAttribute(nodeId, "label", cl ? `${{cl}} — ${{base}}` : base);
-}}
-Object.keys(customLabels).forEach(nid => applyCustomLabel(nid));
-
-let selectedNode = null;
-const infoLabel = document.getElementById("info-label");
-const btnTrace = document.getElementById("btn-trace");
-
 // Single click = info panel
 renderer.on("clickNode", ({{ node }}) => {{
     if (isDragging) return;
-    selectedNode = node;
     const attrs = graph.getNodeAttributes(node);
     infoIp.textContent = node.startsWith("gw:") ? node.replace("gw:", "") : node;
     const typeLbl = attrs.nodeType === "router" ? " [ROUTER]" : attrs.nodeType === "gateway" ? " [GATEWAY]" : "";
@@ -959,97 +787,7 @@ renderer.on("clickNode", ({{ node }}) => {{
     infoSubnet.style.color = "#000";
     infoPorts.textContent = attrs.ports || "none";
     document.getElementById("info-sources").textContent = attrs.sources ? "scans: " + attrs.sources : "";
-    infoLabel.value = customLabels[node] || "";
     infoDiv.style.display = "block";
-}});
-
-// Save custom label on input
-infoLabel.addEventListener("change", () => {{
-    if (!selectedNode) return;
-    const val = infoLabel.value.trim();
-    if (val) {{
-        customLabels[selectedNode] = val;
-    }} else {{
-        delete customLabels[selectedNode];
-    }}
-    saveLabels();
-    applyCustomLabel(selectedNode);
-    renderer.refresh();
-}});
-
-// Trace route — find path from scanner to this node
-let activeTrace = null;
-function getRouteToNode(nodeId) {{
-    const attrs = graph.hasNode(nodeId) ? graph.getNodeAttributes(nodeId) : null;
-    if (!attrs) return [];
-    let subnet = attrs.subnet;
-    if (attrs.nodeType === "host") subnet = attrs.subnet;
-    if (attrs.nodeType === "gateway") subnet = nodeId.replace("gw:", "");
-    const path = SUBNET_ROUTES[subnet];
-    if (!path) return [nodeId];
-    const full = [...path];
-    if (attrs.nodeType === "host") full.push(nodeId);
-    return full;
-}}
-
-function highlightTrace(path) {{
-    activeTrace = new Set(path);
-    const edgeSet = new Set();
-    for (let i = 0; i < path.length - 1; i++) {{
-        edgeSet.add(path[i] + ">>" + path[i+1]);
-        edgeSet.add(path[i+1] + ">>" + path[i]);
-    }}
-    graph.forEachNode((node, attrs) => {{
-        if (activeTrace.has(node)) {{
-            graph.setNodeAttribute(node, "color", "#ffdd44");
-            graph.setNodeAttribute(node, "size", Math.max(attrs.originalSize, 8));
-        }} else {{
-            graph.setNodeAttribute(node, "color", "#181825");
-            graph.setNodeAttribute(node, "size", 1);
-        }}
-    }});
-    graph.forEachEdge((edge, attrs, source, target) => {{
-        const k = source + ">>" + target;
-        const rk = target + ">>" + source;
-        if (edgeSet.has(k) || edgeSet.has(rk)) {{
-            graph.setEdgeAttribute(edge, "color", "#ffdd44");
-            graph.setEdgeAttribute(edge, "size", 3);
-        }} else {{
-            graph.setEdgeAttribute(edge, "color", "#0a0a14");
-            graph.setEdgeAttribute(edge, "size", 0.1);
-        }}
-    }});
-    renderer.refresh();
-}}
-
-function clearTrace() {{
-    if (!activeTrace) return;
-    activeTrace = null;
-    graph.forEachNode((node, attrs) => {{
-        const c = attrs.stale ? "#1a1a2e" : attrs.originalColor;
-        graph.setNodeAttribute(node, "color", c);
-        graph.setNodeAttribute(node, "size", attrs.originalSize);
-    }});
-    graph.forEachEdge((edge, attrs) => {{
-        graph.setEdgeAttribute(edge, "color", attrs.originalEdgeColor || "#2a2a35");
-        graph.setEdgeAttribute(edge, "size", attrs.originalEdgeSize || 0.3);
-    }});
-    renderer.refresh();
-}}
-
-btnTrace.addEventListener("click", () => {{
-    if (activeTrace) {{
-        clearTrace();
-        btnTrace.textContent = "Trace Route";
-        btnTrace.style.color = "#88aaff";
-        return;
-    }}
-    if (!selectedNode) return;
-    const path = getRouteToNode(selectedNode);
-    if (path.length === 0) return;
-    highlightTrace(path);
-    btnTrace.textContent = "Clear Trace";
-    btnTrace.style.color = "#ffdd44";
 }});
 
 // Drag gateway = move group
@@ -1131,10 +869,8 @@ renderer.on("enterNode", ({{ node }}) => {{
     const hn = attrs.hostname ? `<div class="tt-hn">${{attrs.hostname}}</div>` : "";
     const ports = attrs.ports ? `<div class="tt-ports">${{attrs.ports}}</div>` : "";
     const src = attrs.sources ? `<div style="color:#888;font-size:10px;margin-top:2px">src: ${{attrs.sources}}</div>` : "";
-    const lastSeen = attrs.lastSeen ? `<div style="color:#aaa;font-size:10px">last seen: ${{attrs.lastSeen}}</div>` : "";
-    const staleTag = attrs.stale ? `<div style="color:#ff3333;font-size:11px;font-weight:bold">[STALE — not in latest scan]</div>` : "";
-    const ntype = attrs.nodeType === "scanner" ? `<div style="color:#44ff44;font-size:11px">[SCANNER]</div>` : attrs.nodeType === "router" && attrs.originalColor === "#44ddff" ? `<div style="color:#44ddff;font-size:11px">[DEFAULT GATEWAY]</div>` : attrs.nodeType === "router" ? `<div style="color:#888;font-size:11px">[ROUTER]</div>` : attrs.nodeType === "gateway" ? `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>` : "";
-    tooltip.innerHTML = `<div class="tt-ip">${{node.startsWith("gw:") ? node.replace("gw:","") : node}}</div>${{ntype}}${{staleTag}}${{hn}}${{lastSeen}}${{ports}}${{src}}`;
+    const ntype = attrs.nodeType === "scanner" ? `<div style="color:#44ff44;font-size:11px">[SCANNER]</div>` : attrs.nodeType === "router" ? `<div style="color:#ff6644;font-size:11px">[ROUTER]</div>` : attrs.nodeType === "gateway" ? `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>` : "";
+    tooltip.innerHTML = `<div class="tt-ip">${{node.startsWith("gw:") ? node.replace("gw:","") : node}}</div>${{ntype}}${{hn}}${{ports}}${{src}}`;
     tooltip.style.display = "block";
     containerEl.style.cursor = "pointer";
 }});
@@ -1150,51 +886,39 @@ const infoSubnet = document.getElementById("info-subnet");
 const infoPorts = document.getElementById("info-ports");
 const infoHostname = document.getElementById("info-hostname");
 
-const searchInput = document.getElementById("search");
-
 renderer.on("clickStage", () => {{
     infoDiv.style.display = "none";
-    selectedNode = null;
-    if (activeTrace) {{
-        clearTrace();
-        btnTrace.textContent = "Trace Route";
-        btnTrace.style.color = "#88aaff";
-    }}
-    if (searchInput.value.trim()) return;
     graph.forEachNode((node, attrs) => {{
-        const c = attrs.stale ? "#1a1a2e" : attrs.originalColor;
-        graph.setNodeAttribute(node, "color", c);
+        graph.setNodeAttribute(node, "color", attrs.originalColor);
         graph.setNodeAttribute(node, "size", attrs.originalSize);
     }});
 }});
 
+const searchInput = document.getElementById("search");
 searchInput.addEventListener("input", () => {{
     const q = searchInput.value.trim().toLowerCase();
     if (!q) {{
         graph.forEachNode((node, attrs) => {{
-            const c = attrs.stale ? "#1a1a2e" : attrs.originalColor;
-            graph.setNodeAttribute(node, "color", c);
+            graph.setNodeAttribute(node, "color", attrs.originalColor);
             graph.setNodeAttribute(node, "size", attrs.originalSize);
         }});
         return;
     }}
     graph.forEachNode((node, attrs) => {{
-        const cl = customLabels[node] || "";
-        const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q) || cl.toLowerCase().includes(q);
-        const baseColor = attrs.stale ? "#1a1a2e" : attrs.originalColor;
-        graph.setNodeAttribute(node, "color", match ? baseColor : "#222230");
-        graph.setNodeAttribute(node, "size", match ? attrs.originalSize : 1);
+        const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q);
+        graph.setNodeAttribute(node, "color", match ? attrs.originalColor : "#222230");
+        graph.setNodeAttribute(node, "size", match ? attrs.originalSize * 1.5 : 1);
     }});
     // also search collapsed hosts and highlight their gateways
     Object.entries(SUBNET_HOSTS).forEach(([subnet, hosts]) => {{
         if (expanded.has(subnet)) return;
         const gwId = "gw:" + subnet;
         if (!graph.hasNode(gwId)) return;
-        const anyMatch = hosts.some(h => {{ const cl = customLabels[h.id] || ""; return h.label.toLowerCase().includes(q) || (h.hostname && h.hostname.toLowerCase().includes(q)) || (h.ports && h.ports.toLowerCase().includes(q)) || cl.toLowerCase().includes(q); }});
+        const anyMatch = hosts.some(h => h.label.toLowerCase().includes(q) || (h.hostname && h.hostname.toLowerCase().includes(q)) || (h.ports && h.ports.toLowerCase().includes(q)));
         if (anyMatch) {{
             const attrs = graph.getNodeAttributes(gwId);
             graph.setNodeAttribute(gwId, "color", attrs.originalColor);
-            graph.setNodeAttribute(gwId, "size", attrs.originalSize);
+            graph.setNodeAttribute(gwId, "size", attrs.originalSize * 1.5);
         }}
     }});
 }});
@@ -1342,8 +1066,7 @@ document.getElementById("btn-layout").onclick = () => {{
 
 document.getElementById("btn-save").onclick = () => {{
     const pos = savePositions();
-    const data = {{positions: pos, labels: customLabels}};
-    const blob = new Blob([JSON.stringify(data, null, 2)], {{type: "application/json"}});
+    const blob = new Blob([JSON.stringify(pos, null, 2)], {{type: "application/json"}});
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = "netmap_layout.json";
@@ -1357,7 +1080,6 @@ document.getElementById("btn-load").onclick = () => {{
 
 document.getElementById("btn-clear").onclick = () => {{
     localStorage.removeItem(getLayoutKey());
-    localStorage.removeItem(labelsKey);
     location.reload();
 }};
 
@@ -1367,13 +1089,7 @@ document.getElementById("layout-file").onchange = (ev) => {{
     const reader = new FileReader();
     reader.onload = (e) => {{
         try {{
-            const raw = JSON.parse(e.target.result);
-            const pos = raw.positions || raw;
-            if (raw.labels) {{
-                Object.assign(customLabels, raw.labels);
-                saveLabels();
-                Object.keys(raw.labels).forEach(nid => applyCustomLabel(nid));
-            }}
+            const pos = JSON.parse(e.target.result);
             loadPositions(pos);
             localStorage.setItem(getLayoutKey(), JSON.stringify(pos));
         }} catch(ex) {{ console.error("Bad layout file", ex); }}
@@ -1396,132 +1112,70 @@ if (savedLayout) {{
 </body>
 </html>"""
 
-    resolved_count = sum(1 for v in hostnames.values() if v)
     with open(output_path, "w") as f:
         f.write(html)
     print(f"[+] Map written: {output_path}")
-    print(f"    {total_hosts} hosts, {total_ports} ports, {len(subnet_list)} subnets, {total_routers} routers, {resolved_count}/{total_hosts} DNS")
+    print(f"    {total_hosts} hosts, {total_ports} open ports, {len(subnet_list)} subnets, {total_routers} routers, {len(route_edges)} route edges")
 
 
 def main():
     parser = argparse.ArgumentParser(description="masscan/nmap → interactive network map")
     parser.add_argument("infile", nargs="+", help="masscan/nmap JSON or XML output file(s)")
     parser.add_argument("-o", "--outfile", default="netmap.html", help="output HTML (default: netmap.html)")
-    parser.add_argument("--no-opsec", action="store_true",
-                        help="allow network connections (DNS, traceroute). Without this flag, no traffic leaves the host.")
-    parser.add_argument("--no-dns", action="store_true", help="skip reverse DNS (requires --no-opsec)")
-    parser.add_argument("--dns-workers", type=int, default=0, help="concurrent DNS threads (default: auto-scaled to host count)")
-    parser.add_argument("--dns-timeout", type=float, default=10, help="DNS timeout per host in seconds (default: 10)")
+    parser.add_argument("--no-dns", action="store_true", help="skip reverse DNS resolution")
+    parser.add_argument("--dns-workers", type=int, default=100, help="concurrent DNS threads (default: 100)")
+    parser.add_argument("--dns-timeout", type=float, default=2, help="DNS timeout per host in seconds (default: 2)")
     parser.add_argument("--dns", action="append", metavar="SERVER_IP",
-                        help="DNS server(s) to query (requires --no-opsec). Repeatable.")
-    parser.add_argument("--traceroute", action="store_true", help="run traceroute per /24 subnet (requires --no-opsec, needs root)")
+                        help="DNS server(s) to use, auto-mapped to NICs via routing table. Repeatable.")
+    parser.add_argument("--traceroute", action="store_true", help="run traceroute per /24 subnet (needs root)")
     parser.add_argument("--trace-workers", type=int, default=20, help="concurrent traceroute threads (default: 20)")
     parser.add_argument("--max-hops", type=int, default=30, help="max hops per traceroute (default: 30)")
     parser.add_argument("--scanner", type=str, default=None, help="override scanner IP (auto-detected by default)")
-    parser.add_argument("-v", "--verbose", action="store_true", help="verbose output")
-    parser.add_argument("--debug", action="store_true", help="show network errors and debug info")
     args = parser.parse_args()
-
-    V = args.verbose or args.debug
-    DBG = args.debug
-    def vprint(*a, **kw):
-        if V:
-            print(*a, **kw)
-    def dprint(*a, **kw):
-        if DBG:
-            print(*a, **kw)
-
-    net_flags = []
-    if args.traceroute:
-        net_flags.append("--traceroute")
-    if args.dns:
-        net_flags.append("--dns")
-    if not args.no_dns and not args.no_opsec:
-        pass
-    if net_flags and not args.no_opsec:
-        sys.exit(f"[!] OPSEC: {', '.join(net_flags)} requires --no-opsec to send network traffic. "
-                 f"Run without network flags for offline-only map, or add --no-opsec to allow connections.")
-
-    if args.no_opsec:
-        print("[!] OPSEC OFF — network connections enabled (DNS, traceroute)")
-    else:
-        print("[+] OPSEC ON — offline only, no network traffic")
-        args.no_dns = True
-        args.traceroute = False
 
     hosts = {}
     host_sources = defaultdict(set)
-    host_timestamps = {}
-    scan_times = {}
-    latest_time = 0
-    latest_hosts = set()
     for infile in args.infile:
         if not os.path.isfile(infile):
             sys.exit(f"File not found: {infile}")
         tag = os.path.basename(infile)
-        mtime = os.path.getmtime(infile)
-        vprint(f"[*] Parsing {infile}...")
-        parsed, file_timestamps = parse_masscan(infile)
-        if file_timestamps:
-            file_time = max(file_timestamps.values())
-            scan_times[tag] = file_time
-            vprint(f"    Using scan timestamp: {datetime.fromtimestamp(file_time).strftime('%Y-%m-%d %H:%M:%S')}")
-        else:
-            scan_times[tag] = mtime
-            vprint(f"    No timestamp in data, using file mtime: {datetime.fromtimestamp(mtime).strftime('%Y-%m-%d %H:%M:%S')}")
-        if scan_times[tag] >= latest_time:
-            latest_time = scan_times[tag]
+        print(f"[*] Parsing {infile}...")
+        parsed = parse_masscan(infile)
         for ip, ports in parsed.items():
             existing = set(hosts.get(ip, []))
             existing.update(ports)
             hosts[ip] = list(existing)
             host_sources[ip].add(tag)
-            ts = file_timestamps.get(ip, scan_times[tag])
-            if ip not in host_timestamps or ts > host_timestamps[ip]:
-                host_timestamps[ip] = ts
-        vprint(f"    {len(parsed)} hosts from this file.")
-    latest_tags = {t for t, mt in scan_times.items() if mt == latest_time}
-    for ip, tags in host_sources.items():
-        if tags & latest_tags:
-            latest_hosts.add(ip)
+        print(f"    {len(parsed)} hosts from this file.")
     if not hosts:
         sys.exit("No hosts found in scan data.")
     print(f"[*] {len(hosts)} unique hosts total.")
 
-    if args.dns_workers == 0:
-        n = len(hosts)
-        if n <= 50:
-            args.dns_workers = 10
-        elif n <= 200:
-            args.dns_workers = 20
-        elif n <= 1000:
-            args.dns_workers = 30
-        else:
-            args.dns_workers = min(50, n // 20)
-
     local_ips = get_local_ips()
-    vprint(f"[+] Detected local NICs: {', '.join(sorted(local_ips))}" if local_ips else "[*] No local NICs detected")
+    if local_ips:
+        print(f"[+] Detected local NICs: {', '.join(sorted(local_ips))}")
 
     dns_servers = args.dns or []
     if not args.no_dns:
-        vprint(f"[+] DNS servers: {', '.join(dns_servers)}" if dns_servers else "")
+        if dns_servers:
+            print(f"[+] DNS servers: {', '.join(dns_servers)}")
         hostnames = {}
-        vprint(f"[*] Resolving hostnames ({args.dns_workers} threads, {args.dns_timeout}s timeout)...")
-        hostnames = resolve_all(list(hosts.keys()), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers, local_ips=local_ips, verbose=V, debug=DBG)
+        print(f"[*] Resolving hostnames ({args.dns_workers} threads, {args.dns_timeout}s timeout)...")
+        hostnames = resolve_all(list(hosts.keys()), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers, local_ips=local_ips)
         resolved = sum(1 for v in hostnames.values() if v)
-        vprint(f"[+] Resolved {resolved}/{len(hosts)} hostnames.")
+        print(f"[+] Resolved {resolved}/{len(hosts)} hostnames.")
     else:
         hostnames = {}
-        vprint("[*] DNS skipped.")
+        print("[*] DNS skipped.")
 
     routes = {}
     if args.traceroute:
         subs = defaultdict(list)
         for ip in hosts:
             subs[subnet_of(ip)].append(ip)
-        vprint(f"[*] Running traceroute on {len(subs)} subnets...")
-        routes = trace_subnets(dict(subs), workers=args.trace_workers, max_hops=args.max_hops, local_ips=local_ips, verbose=V, debug=DBG)
-        vprint(f"[+] Traced {len(routes)} routes.")
+        print(f"[*] Running traceroute on {len(subs)} subnets...")
+        routes = trace_subnets(dict(subs), workers=args.trace_workers, max_hops=args.max_hops, local_ips=local_ips)
+        print(f"[+] Traced {len(routes)} routes.")
         if not args.no_dns:
             router_ips = set()
             for rd in routes.values():
@@ -1529,8 +1183,8 @@ def main():
                     if h not in hostnames:
                         router_ips.add(h)
             if router_ips:
-                vprint(f"[*] Resolving {len(router_ips)} router hostnames...")
-                rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers, local_ips=local_ips, verbose=V, debug=DBG)
+                print(f"[*] Resolving {len(router_ips)} router hostnames...")
+                rhn = resolve_all(list(router_ips), workers=args.dns_workers, timeout=args.dns_timeout, dns_servers=dns_servers, local_ips=local_ips)
                 hostnames.update(rhn)
 
     scanner_ips = set()
@@ -1541,8 +1195,10 @@ def main():
             if lip in hosts or (routes and any(lip in rd["hops"] for rd in routes.values())):
                 scanner_ips.add(lip)
         if scanner_ips:
-            vprint(f"[+] Scanner NICs in scan/routes: {', '.join(sorted(scanner_ips))}")
-    build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags, args.outfile)
+            print(f"[+] Scanner NICs in scan/routes: {', '.join(sorted(scanner_ips))}")
+
+    print("[*] Building map...")
+    build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, args.outfile)
 
 
 if __name__ == "__main__":
