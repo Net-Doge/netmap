@@ -400,8 +400,9 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             hn = hostnames.get(ip, "")
             label = f"{hn} ({ip})" if hn else ip
             size = max(4, min(14, 3 + len(ports) * 2))
+            rows = math.ceil(len(ips) / cols)
             ox = (i % cols) * spacing - (cols * spacing) / 2
-            oy = (i // cols) * spacing + spacing * 2
+            oy = (i // cols) * spacing - (rows * spacing) / 2
             sources = sorted(host_sources.get(ip, []))
             stale = ip not in latest_hosts and len(scan_times) > 1
             src_times = []
