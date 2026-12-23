@@ -712,8 +712,9 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
     if routes:
         for subnet, rdata in routes.items():
             hops = rdata["hops"]
-            route_routers = [h for h in hops if h in router_set]
-            for di, hop in enumerate(route_routers):
+            for di, hop in enumerate(hops):
+                if hop not in router_set:
+                    continue
                 depth = di + 1
                 if hop not in router_depth:
                     router_depth[hop] = depth
