@@ -993,7 +993,8 @@ const infoHostname = document.getElementById("info-hostname");
 renderer.on("clickStage", () => {{
     infoDiv.style.display = "none";
     graph.forEachNode((node, attrs) => {{
-        graph.setNodeAttribute(node, "color", attrs.originalColor);
+        const c = attrs.stale ? "#443333" : attrs.originalColor;
+        graph.setNodeAttribute(node, "color", c);
         graph.setNodeAttribute(node, "size", attrs.originalSize);
     }});
 }});
@@ -1003,14 +1004,16 @@ searchInput.addEventListener("input", () => {{
     const q = searchInput.value.trim().toLowerCase();
     if (!q) {{
         graph.forEachNode((node, attrs) => {{
-            graph.setNodeAttribute(node, "color", attrs.originalColor);
+            const c = attrs.stale ? "#443333" : attrs.originalColor;
+            graph.setNodeAttribute(node, "color", c);
             graph.setNodeAttribute(node, "size", attrs.originalSize);
         }});
         return;
     }}
     graph.forEachNode((node, attrs) => {{
         const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q);
-        graph.setNodeAttribute(node, "color", match ? attrs.originalColor : "#222230");
+        const baseColor = attrs.stale ? "#443333" : attrs.originalColor;
+        graph.setNodeAttribute(node, "color", match ? baseColor : "#222230");
         graph.setNodeAttribute(node, "size", match ? attrs.originalSize * 1.5 : 1);
     }});
     // also search collapsed hosts and highlight their gateways
