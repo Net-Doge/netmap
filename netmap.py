@@ -979,21 +979,20 @@ const lbChildren = {{}};
 const midRouters = [];
 const deferredRouters = [];  // exclusive to a supernet, added on expand
 ROUTERS.forEach(n => {{
-    if (n.routeRole === "mid") {{
-        midRouters.push(n);
-        return;
-    }}
-    if (hopExclusiveToSupernet[n.id] && n.routeRole !== "first") {{
+    // Collapsed view: only first hop (DG) visible, everything else deferred
+    if (n.routeRole === "first") {{
+        if (!graph.hasNode(n.id)) {{
+            graph.addNode(n.id, {{
+                x: n.x, y: n.y, size: n.size, color: n.color,
+                label: n.label, hostname: n.hostname || "", subnet: n.subnet, ports: "", port_count: 0,
+                nodeType: "router", originalColor: n.color, originalSize: n.size,
+                routeRole: n.routeRole
+            }});
+        }}
+    }} else if (hopExclusiveToSupernet[n.id]) {{
         deferredRouters.push(n);
-        return;
-    }}
-    if (!graph.hasNode(n.id)) {{
-        graph.addNode(n.id, {{
-            x: n.x, y: n.y, size: n.size, color: n.color,
-            label: n.label, hostname: n.hostname || "", subnet: n.subnet, ports: "", port_count: 0,
-            nodeType: "router", originalColor: n.color, originalSize: n.size,
-            routeRole: n.routeRole
-        }});
+    }} else {{
+        midRouters.push(n);
     }}
 }});
 
