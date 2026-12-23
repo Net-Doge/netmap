@@ -517,6 +517,35 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
                     gw_positions[subnet] = (sx, sy)
             gi += 1
 
+    # Build supernet node data for multi-/24 groups
+    supernet_nodes = []
+    subnet_to_supernet = {}
+    for gid, subs in supernets.items():
+        if len(subs) > 1:
+            # Name the supernet by range
+            first = subs[0].replace("/24", "")
+            last = subs[-1].replace("/24", "")
+            total_hosts = sum(len(subnets[s]) for s in subs)
+            sn_id = f"sn:{first}-{last}"
+            # Position = average of member gateway positions
+            xs = [gw_positions.get(s, (0, 0))[0] for s in subs]
+            ys = [gw_positions.get(s, (0, 0))[1] for s in subs]
+            sx = sum(xs) / len(xs) if xs else 0
+            sy = sum(ys) / len(ys) if ys else 0
+            supernet_nodes.append({
+                "id": sn_id,
+                "label": f"{first}-{last} ({total_hosts})",
+                "x": sx,
+                "y": sy,
+                "size": max(8, min(14, 6 + total_hosts // 100)),
+                "color": subnet_colors[subs[0]],
+                "subnets": subs,
+                "host_count": total_hosts,
+                "nodeType": "supernet",
+            })
+            for s in subs:
+                subnet_to_supernet[s] = sn_id
+
     gw_nodes = []
     subnet_hosts = {}
     for subnet in subnet_list:
@@ -843,6 +872,8 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
 <script>
 const GW_NODES = {json.dumps(gw_nodes, separators=(',', ':'))};
 const SUBNET_HOSTS = {json.dumps(subnet_hosts, separators=(',', ':'))};
+const SUPERNET_NODES = {json.dumps(supernet_nodes, separators=(',', ':'))};
+const SUBNET_TO_SUPERNET = {json.dumps(subnet_to_supernet, separators=(',', ':'))};
 const ROUTERS = {json.dumps(router_nodes, separators=(',', ':'))};
 const SCANNERS = {json.dumps(scanner_nodes, separators=(',', ':'))};
 const ROUTE_EDGES = {json.dumps(route_edges, separators=(',', ':'))};
@@ -863,8 +894,25 @@ settingsMenu.addEventListener("click", (e) => {{ e.stopPropagation(); }});
 
 const graph = new graphology.Graph({{multi: false, allowSelfLoops: false, type: "directed"}});
 const expanded = new Set();
+const expandedSupernets = new Set();
 
+// Track which /24s belong to a supernet
+const gwInSupernet = new Set();
+Object.keys(SUBNET_TO_SUPERNET).forEach(sn => gwInSupernet.add("gw:" + sn));
+
+// Add supernet nodes
+SUPERNET_NODES.forEach(n => {{
+    graph.addNode(n.id, {{
+        x: n.x, y: n.y, size: n.size, color: n.color,
+        label: n.label, hostname: "", subnet: "", ports: "", port_count: 0,
+        nodeType: "supernet", originalColor: n.color, originalSize: n.size,
+        subnets: n.subnets
+    }});
+}});
+
+// Add /24 gateways — skip those in a supernet (added on expand)
 GW_NODES.forEach(n => {{
+    if (gwInSupernet.has(n.id)) return;
     graph.addNode(n.id, {{
         x: n.x, y: n.y, size: n.size, color: n.color,
         label: n.label, hostname: "", subnet: n.subnet, ports: "", port_count: 0,
@@ -899,12 +947,20 @@ SCANNERS.forEach(sc => {{
     }}
 }});
 
-// Build collapsed route edges (skip mid-hop routers)
+// Build collapsed route edges (skip mid-hop routers, remap hidden gateways to supernet)
 const midIds = new Set(midRouters.map(r => r.id));
+function resolveNode(nodeId) {{
+    if (graph.hasNode(nodeId)) return nodeId;
+    // If it's a gateway hidden in a supernet, resolve to supernet
+    const sn = nodeId.replace("gw:", "");
+    if (SUBNET_TO_SUPERNET[sn]) return SUBNET_TO_SUPERNET[sn];
+    return nodeId;
+}}
 function addCollapsedRouteEdges() {{
     Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
-        const visible = path.filter(h => !midIds.has(h));
+        const visible = path.filter(h => !midIds.has(h)).map(resolveNode);
         for (let i = 0; i < visible.length - 1; i++) {{
+            if (visible[i] === visible[i+1]) continue;
             if (graph.hasNode(visible[i]) && graph.hasNode(visible[i+1])) {{
                 try {{ graph.addEdge(visible[i], visible[i+1], {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
             }}
@@ -1101,12 +1157,63 @@ renderer.getMouseCaptor().on("doubleClick", (e) => {{
     e.preventSigmaDefault();
 }});
 
-// Double-click on gateway = expand/collapse
+// Supernet expand/collapse
+function expandSupernet(snId) {{
+    if (!graph.hasNode(snId)) return;
+    const snAttrs = graph.getNodeAttributes(snId);
+    const subs = snAttrs.subnets || [];
+    const count = subs.length;
+    const spacing = 40;
+    subs.forEach((subnet, i) => {{
+        const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
+        if (!gwData) return;
+        const angle = 2 * Math.PI * i / count;
+        const r = Math.max(spacing, count * spacing / (2 * Math.PI));
+        const gx = snAttrs.x + r * Math.cos(angle);
+        const gy = snAttrs.y + r * Math.sin(angle);
+        if (!graph.hasNode(gwData.id)) {{
+            graph.addNode(gwData.id, {{
+                x: gx, y: gy, size: gwData.size, color: gwData.color,
+                label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
+                nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size
+            }});
+        }}
+        try {{ graph.addEdge(snId, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
+    }});
+    expandedSupernets.add(snId);
+    renderer.refresh();
+}}
+
+function collapseSupernet(snId) {{
+    if (!graph.hasNode(snId)) return;
+    const snAttrs = graph.getNodeAttributes(snId);
+    const subs = snAttrs.subnets || [];
+    subs.forEach(subnet => {{
+        const gwId = "gw:" + subnet;
+        if (expanded.has(subnet)) collapseSubnet(subnet);
+        if (graph.hasNode(gwId)) {{
+            graph.forEachEdge(gwId, (edge) => {{ try {{ graph.dropEdge(edge); }} catch(ex) {{}} }});
+            graph.dropNode(gwId);
+        }}
+    }});
+    expandedSupernets.delete(snId);
+    renderer.refresh();
+}}
+
+function toggleSupernet(snId) {{
+    if (expandedSupernets.has(snId)) collapseSupernet(snId);
+    else expandSupernet(snId);
+}}
+
+// Double-click on gateway/supernet = expand/collapse
 sigmaContainer.addEventListener("dblclick", (e) => {{
     const nodeAtPos = renderer.getNodeAtPosition({{x: e.offsetX, y: e.offsetY}});
     if (!nodeAtPos) return;
     const attrs = graph.getNodeAttributes(nodeAtPos);
-    if (attrs.nodeType === "gateway") {{
+    if (attrs.nodeType === "supernet") {{
+        toggleSupernet(nodeAtPos);
+        updateLegendStates();
+    }} else if (attrs.nodeType === "gateway") {{
         toggleSubnet(attrs.subnet);
         updateLegendStates();
     }}
