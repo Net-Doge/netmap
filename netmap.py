@@ -737,7 +737,47 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
                 last_hop_set.add(h)
                 break
 
-    boundary_hops = set()  # unused — collapsed view now shows only DG + supernets
+    # Supernet last-hop: last shared hop before each supernet's exclusive territory
+    hop_to_supernets_py = defaultdict(set)
+    for sn2, rdata2 in (routes or {}).items():
+        parent_sn = None
+        for sk, sv in supernets.items():
+            if sn2 in sv and len(sv) > 1:
+                parent_sn = sk
+                break
+        tag = parent_sn if parent_sn else ("standalone:" + sn2)
+        for h in rdata2["hops"]:
+            rh = resolve_hop(h)
+            if not rh.startswith("???:"):
+                hop_to_supernets_py[rh].add(tag)
+
+    # Pick ONE supernet-last-hop per supernet: the most common last-shared-hop
+    supernet_last_candidates = defaultdict(lambda: defaultdict(int))
+    for subnet, rdata in (routes or {}).items():
+        parent_sn = None
+        for sk, sv in supernets.items():
+            if subnet in sv and len(sv) > 1:
+                parent_sn = sk
+                break
+        if not parent_sn:
+            continue
+        hops = rdata["hops"]
+        resolved = [resolve_hop(h) for h in hops]
+        last_shared = None
+        for h in resolved:
+            if h.startswith("???:"):
+                continue
+            if len(hop_to_supernets_py.get(h, set())) > 1:
+                last_shared = h
+            elif len(hop_to_supernets_py.get(h, set())) == 1:
+                break
+        if last_shared:
+            supernet_last_candidates[parent_sn][last_shared] += 1
+
+    supernet_last_hops = set()
+    for sn_key, candidates in supernet_last_candidates.items():
+        best = max(candidates, key=candidates.get)
+        supernet_last_hops.add(best)
 
     unplaced = router_set - set(router_positions.keys())
     for ri, rip in enumerate(sorted(unplaced)):
@@ -773,7 +813,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             "ports": "",
             "port_count": 0,
             "nodeType": "router",
-            "routeRole": "first" if is_first else "mid",
+            "routeRole": "first" if is_first else "supernet-last" if rip in supernet_last_hops else "mid",
         })
 
     seen_edges = set()
@@ -979,8 +1019,8 @@ const lbChildren = {{}};
 const midRouters = [];
 const deferredRouters = [];  // exclusive to a supernet, added on expand
 ROUTERS.forEach(n => {{
-    // Collapsed view: only first hop (DG) visible, everything else deferred
-    if (n.routeRole === "first") {{
+    // Collapsed view: DG + supernet-last-hops visible
+    if (n.routeRole === "first" || n.routeRole === "supernet-last") {{
         if (!graph.hasNode(n.id)) {{
             graph.addNode(n.id, {{
                 x: n.x, y: n.y, size: n.size, color: n.color,
