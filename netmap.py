@@ -1246,7 +1246,7 @@ def main():
     parser.add_argument("--no-opsec", action="store_true",
                         help="allow network connections (DNS, traceroute). Without this flag, no traffic leaves the host.")
     parser.add_argument("--no-dns", action="store_true", help="skip reverse DNS (requires --no-opsec)")
-    parser.add_argument("--dns-workers", type=int, default=30, help="concurrent DNS threads (default: 30)")
+    parser.add_argument("--dns-workers", type=int, default=0, help="concurrent DNS threads (default: auto-scaled to host count)")
     parser.add_argument("--dns-timeout", type=float, default=10, help="DNS timeout per host in seconds (default: 10)")
     parser.add_argument("--dns", action="append", metavar="SERVER_IP",
                         help="DNS server(s) to query (requires --no-opsec). Repeatable.")
@@ -1312,6 +1312,17 @@ def main():
     if not hosts:
         sys.exit("No hosts found in scan data.")
     print(f"[*] {len(hosts)} unique hosts total.")
+
+    if args.dns_workers == 0:
+        n = len(hosts)
+        if n <= 50:
+            args.dns_workers = 10
+        elif n <= 200:
+            args.dns_workers = 20
+        elif n <= 1000:
+            args.dns_workers = 30
+        else:
+            args.dns_workers = min(50, n // 20)
 
     local_ips = get_local_ips()
     if local_ips:
