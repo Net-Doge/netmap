@@ -1222,38 +1222,25 @@ function expandSupernet(snId) {{
     const subs = snAttrs.subnets || [];
     const count = subs.length;
     supernetChildren[snId] = [];
-    // Build hop-to-supernets map: which supernets does each hop serve?
-    const hopServes = {{}};
-    Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
-        const snKey = SUBNET_TO_SUPERNET[sn] || null;
-        if (!path) return;
-        path.forEach(hop => {{
-            if (hop.startsWith("gw:") || hop.startsWith("sn:") || hop.startsWith("???:")) return;
-            if (!hopServes[hop]) hopServes[hop] = new Set();
-            hopServes[hop].add(snKey || "gw:" + sn);
-        }});
-    }});
-
-    // Hops exclusive to this supernet = internal (belong inside)
-    // Hops shared with other supernets = external (predecessor, stays outside)
-    const snSubSet = new Set(subs);
+    // For each /24, find its last hop (hop right before the gateway)
+    // That last hop goes inside supernet. Everything before stays outside.
     const internalHops = new Set();
     const hopDepths = {{}};
+    const subLastHop = {{}};
 
     subs.forEach(subnet => {{
         const path = SUBNET_ROUTES[subnet];
         if (!path || path.length === 0) return;
-        path.forEach((hop, idx) => {{
-            if (hop.startsWith("gw:") || hop.startsWith("sn:") || hop.startsWith("???:")) return;
-            const serves = hopServes[hop];
-            // Exclusive = only serves subnets in THIS supernet
-            const exclusive = serves && [...serves].every(s => s === snId || snSubSet.has(s.replace("gw:", "")));
-            if (exclusive) {{
-                internalHops.add(hop);
-                if (!hopDepths[hop]) hopDepths[hop] = new Set();
-                hopDepths[hop].add(idx);
-            }}
-        }});
+        // Walk backwards, find last real router hop
+        for (let j = path.length - 1; j >= 0; j--) {{
+            const hop = path[j];
+            if (hop.startsWith("gw:") || hop.startsWith("sn:") || hop.startsWith("???:")) continue;
+            internalHops.add(hop);
+            subLastHop[subnet] = hop;
+            if (!hopDepths[hop]) hopDepths[hop] = new Set();
+            hopDepths[hop].add(j);
+            break;
+        }}
     }});
 
     // Detect load balancers: multiple internal hops at same depth
@@ -1319,8 +1306,9 @@ function expandSupernet(snId) {{
             }});
         }}
         supernetChildren[snId].push(gwData.id);
-        // Connect to internal hop or supernet
-        const connectTo = internalList.length > 0 ? internalList[internalList.length - 1] : snId;
+        // Connect to this /24's specific last-hop, or supernet if none
+        const myHop = subLastHop[subnet];
+        const connectTo = (myHop && graph.hasNode(myHop)) ? myHop : snId;
         try {{ graph.addEdge(connectTo, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
     }});
 
