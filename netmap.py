@@ -753,6 +753,18 @@ function expandSubnet(subnet) {{
     }});
     expanded.add(subnet);
     graph.setNodeAttribute(gwId, "label", subnet + " [expanded]");
+    const q = searchInput.value.trim().toLowerCase();
+    if (q) {{
+        hosts.forEach(h => {{
+            if (graph.hasNode(h.id)) {{
+                const attrs = graph.getNodeAttributes(h.id);
+                const match = attrs.label.toLowerCase().includes(q) || (attrs.hostname && attrs.hostname.toLowerCase().includes(q)) || (attrs.ports && attrs.ports.toLowerCase().includes(q)) || attrs.subnet.includes(q);
+                const baseColor = attrs.stale ? "#443333" : attrs.originalColor;
+                graph.setNodeAttribute(h.id, "color", match ? baseColor : "#222230");
+                graph.setNodeAttribute(h.id, "size", match ? attrs.originalSize * 1.5 : 1);
+            }}
+        }});
+    }}
 }}
 
 function collapseSubnet(subnet) {{
