@@ -868,10 +868,10 @@ function drawStaleRings() {{
     ctx.clearRect(0, 0, w, h);
     graph.forEachNode((node, attrs) => {{
         if (!attrs.stale) return;
-        const pos = renderer.graphToViewport(attrs);
-        const r = attrs.size * renderer.getCamera().ratio * 1.8;
+        const dd = renderer.getNodeDisplayData(node);
+        if (!dd || dd.hidden) return;
         ctx.beginPath();
-        ctx.arc(pos.x, pos.y, r + 3, 0, Math.PI * 2);
+        ctx.arc(dd.x, dd.y, dd.size + 3, 0, Math.PI * 2);
         ctx.strokeStyle = "#ff3333";
         ctx.lineWidth = 2;
         ctx.stroke();
