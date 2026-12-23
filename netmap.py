@@ -347,6 +347,376 @@ def color_for_subnet(subnet):
     return hsl_to_hex(hue, 70, 55)
 
 
+def build_graph_data(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags):
+    """Build all node/edge/position data. Returns dict of everything needed for HTML and exports."""
+    subnets = defaultdict(list)
+    for ip in hosts:
+        subnets[subnet_of(ip)].append(ip)
+
+    subnet_list = sorted(subnets.keys(), key=lambda s: [int(x) for x in s.replace("/24", "").split(".")])
+    subnet_colors = {s: color_for_subnet(s) for s in subnet_list}
+
+    router_set = set()
+    subnet_gw_id = {}
+
+    def subnet_to_int(s):
+        parts = s.replace("/24", "").split(".")
+        return (int(parts[0]) << 24) | (int(parts[1]) << 16) | (int(parts[2]) << 8)
+
+    sorted_subs = sorted(subnet_list, key=subnet_to_int)
+    supernets = defaultdict(list)
+    group_id = 0
+    prev_val = None
+    for subnet in sorted_subs:
+        val = subnet_to_int(subnet)
+        if prev_val is not None and val - prev_val > 256:
+            group_id += 1
+        supernets[group_id].append(subnet)
+        prev_val = val
+
+    num_groups = len(supernets)
+    max_subnet_size = max(len(subnets[s]) for s in subnet_list) if subnet_list else 1
+    expand_footprint = math.ceil(math.sqrt(max_subnet_size)) * 28
+    outer_radius = max(200, num_groups * expand_footprint, 8)
+
+    gw_positions = {}
+    gi = 0
+    for supernet in sorted(supernets.keys()):
+        subs = supernets[supernet]
+        group_angle = 2 * math.pi * gi / max(num_groups, 1)
+        gcx = outer_radius * math.cos(group_angle)
+        gcy = outer_radius * math.sin(group_angle)
+        if len(subs) == 1:
+            gw_positions[subs[0]] = (gcx, gcy)
+        else:
+            max_in_group = max(len(subnets[s]) for s in subs)
+            group_footprint = math.ceil(math.sqrt(max_in_group)) * 18
+            cluster_radius = max(group_footprint, len(subs) * group_footprint // 2)
+            for si, subnet in enumerate(sorted(subs)):
+                sub_angle = 2 * math.pi * si / len(subs) + group_angle
+                sx = gcx + cluster_radius * math.cos(sub_angle)
+                sy = gcy + cluster_radius * math.sin(sub_angle)
+                gw_positions[subnet] = (sx, sy)
+        gi += 1
+
+    gw_nodes = []
+    subnet_hosts = {}
+    for subnet in subnet_list:
+        ips = sorted(subnets[subnet], key=lambda ip: [int(x) for x in ip.split(".")])
+        cols = max(1, int(math.sqrt(len(ips))))
+        gw_id = f"gw:{subnet}"
+        subnet_gw_id[subnet] = gw_id
+        gx, gy = gw_positions.get(subnet, (0, 0))
+        host_count = len(ips)
+        gw_nodes.append({
+            "id": gw_id, "label": f"{subnet} ({host_count})",
+            "x": gx, "y": gy,
+            "size": max(8, min(14, 6 + host_count // 20)),
+            "color": subnet_colors[subnet], "subnet": subnet,
+            "hostname": "", "ports": "", "port_count": 0, "nodeType": "gateway",
+        })
+
+        host_list = []
+        host_color = dim_color(subnet_colors[subnet], 0.55)
+        spacing = max(14, min(28, 10 + len(ips) // 10))
+        rows_total = math.ceil(len(ips) / cols)
+        for i, ip in enumerate(ips):
+            ports = hosts[ip]
+            port_str = ", ".join(f"{p}/{pr}" for p, pr in sorted(ports))
+            hn = hostnames.get(ip, "")
+            label = f"{hn} ({ip})" if hn else ip
+            size = max(3, min(7, 3 + len(ports)))
+            col_i = i % cols
+            row = i // cols
+            ox = col_i * spacing - (cols * spacing) / 2
+            oy = -((row + 1) * spacing)
+            sources = sorted(host_sources.get(ip, []))
+            stale = ip not in latest_hosts and len(scan_times) > 1
+            src_times = []
+            for s in sources:
+                if s in scan_times:
+                    src_times.append(f"{s} ({datetime.fromtimestamp(scan_times[s]).strftime('%Y-%m-%d %H:%M')})")
+                else:
+                    src_times.append(s)
+            host_list.append({
+                "id": ip, "label": label, "ox": ox, "oy": oy, "size": size,
+                "color": host_color, "subnet": subnet, "hostname": hn,
+                "ports": port_str, "port_count": len(ports),
+                "sources": ", ".join(src_times), "stale": stale,
+                "lastSeen": datetime.fromtimestamp(host_timestamps[ip]).strftime('%Y-%m-%d %H:%M:%S') if ip in host_timestamps else "",
+                "nodeType": "host",
+            })
+        subnet_hosts[subnet] = host_list
+
+    host_to_gw = {}
+    for subnet, ips in subnets.items():
+        gw = subnet_gw_id.get(subnet)
+        if gw:
+            for ip in ips:
+                host_to_gw[ip] = gw
+
+    scanner_nodes = []
+    if scanner_ips:
+        for si, sip in enumerate(sorted(scanner_ips)):
+            hn = hostnames.get(sip, "")
+            label = f"{hn} ({sip})" if hn else sip
+            angle = 2 * math.pi * si / max(len(scanner_ips), 1)
+            spread = 6 if len(scanner_ips) > 1 else 0
+            scanner_nodes.append({
+                "id": sip, "label": f"SCANNER: {label}",
+                "x": spread * math.cos(angle), "y": spread * math.sin(angle),
+                "size": 18, "color": "#44ff44", "subnet": subnet_of(sip),
+                "hostname": hn, "ports": "", "port_count": 0, "nodeType": "scanner",
+            })
+
+    def resolve_hop(hop):
+        if hop in scanner_ips: return hop
+        if hop in host_to_gw: return host_to_gw[hop]
+        return hop
+
+    route_edges = []
+    subnet_routes = {}
+    if routes:
+        for subnet, rdata in routes.items():
+            hops = rdata["hops"]
+            for hop in hops:
+                if hop not in hosts and hop not in scanner_ips:
+                    router_set.add(hop)
+            gw = subnet_gw_id.get(subnet)
+            if not gw: continue
+            resolved = [resolve_hop(h) for h in hops]
+            if resolved:
+                route_edges.append({"source": resolved[-1], "target": gw})
+            for i in range(len(resolved) - 1):
+                if resolved[i] != resolved[i+1]:
+                    route_edges.append({"source": resolved[i], "target": resolved[i+1]})
+            path = []
+            for h in resolved:
+                if not path or path[-1] != h: path.append(h)
+            if gw: path.append(gw)
+            subnet_routes[subnet] = path
+
+    router_depth = {}
+    router_targets = defaultdict(set)
+    max_depth = 0
+    if routes:
+        for subnet, rdata in routes.items():
+            hops = rdata["hops"]
+            route_routers = [h for h in hops if h in router_set]
+            for di, hop in enumerate(route_routers):
+                depth = di + 1
+                if hop not in router_depth:
+                    router_depth[hop] = depth
+                else:
+                    router_depth[hop] = min(router_depth[hop], depth)
+                router_targets[hop].add(subnet)
+                max_depth = max(max_depth, depth)
+
+    num_routers = len(router_set)
+    outer_radius = max(outer_radius, num_routers * 8)
+
+    depth_rings = defaultdict(list)
+    for rip, depth in router_depth.items():
+        depth_rings[depth].append(rip)
+
+    router_positions = {}
+    for depth in sorted(depth_rings.keys()):
+        ring_routers = depth_rings[depth]
+        ring_radius = outer_radius * (0.15 + 0.7 * depth / max(max_depth, 1))
+        for ri, rip in enumerate(sorted(ring_routers, key=lambda r: sorted(router_targets[r]))):
+            targets = router_targets[rip]
+            if targets:
+                target_angles = [math.atan2(gw_positions.get(t, (0,0))[1], gw_positions.get(t, (0,0))[0]) for t in targets]
+                avg_angle = math.atan2(
+                    sum(math.sin(a) for a in target_angles) / len(target_angles),
+                    sum(math.cos(a) for a in target_angles) / len(target_angles)
+                )
+                spread = 0.3 / max(depth, 1)
+                ring_count = len([r for r in ring_routers if router_targets[r] & targets])
+                offset = (ri - ring_count / 2) * spread
+                angle = avg_angle + offset
+            else:
+                angle = 2 * math.pi * ri / max(len(ring_routers), 1)
+            router_positions[rip] = (ring_radius * math.cos(angle), ring_radius * math.sin(angle))
+
+    unplaced = router_set - set(router_positions.keys())
+    for ri, rip in enumerate(sorted(unplaced)):
+        angle = 2 * math.pi * ri / max(len(unplaced), 1)
+        r = outer_radius * 0.3
+        router_positions[rip] = (r * math.cos(angle), r * math.sin(angle))
+
+    router_nodes = []
+    for ri, rip in enumerate(sorted(router_set)):
+        hn = hostnames.get(rip, "")
+        label = f"{hn} ({rip})" if hn else rip
+        rx, ry = router_positions.get(rip, (0, 0))
+        depth = router_depth.get(rip, 0)
+        rcolor = "#44ddff" if depth == 1 else "#555566"
+        rsize = 14 if depth == 1 else 8
+        router_nodes.append({
+            "id": rip, "label": label, "x": rx, "y": ry,
+            "size": rsize, "color": rcolor, "subnet": subnet_of(rip),
+            "hostname": hn, "ports": "", "port_count": 0, "nodeType": "router",
+        })
+
+    seen_edges = set()
+    deduped_edges = []
+    for e in route_edges:
+        key = f"{e['source']}-{e['target']}"
+        rkey = f"{e['target']}-{e['source']}"
+        if key not in seen_edges and rkey not in seen_edges:
+            seen_edges.add(key)
+            deduped_edges.append(e)
+    route_edges = deduped_edges
+
+    return {
+        "subnets": subnets, "subnet_list": subnet_list, "subnet_colors": subnet_colors,
+        "gw_nodes": gw_nodes, "subnet_hosts": subnet_hosts, "scanner_nodes": scanner_nodes,
+        "router_nodes": router_nodes, "route_edges": route_edges, "subnet_routes": subnet_routes,
+        "gw_positions": gw_positions, "hosts": hosts, "hostnames": hostnames,
+    }
+
+
+def export_drawio(data, output_path):
+    """Export network map as draw.io XML."""
+    xml = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<mxfile><diagram name="netmap"><mxGraphModel background="#1a1a2e"><root>',
+           '<mxCell id="0"/><mxCell id="1" parent="0"/>']
+    cell_id = 2
+    node_ids = {}
+    scale = 3
+
+    def esc(s):
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+    # Subnet groups
+    group_ids = {}
+    for gw in data["gw_nodes"]:
+        sn = gw["subnet"]
+        hosts = data["subnet_hosts"].get(sn, [])
+        if not hosts: continue
+        gid = cell_id; cell_id += 1
+        group_ids[sn] = gid
+        all_x = [gw["x"]] + [gw["x"] + h["ox"] for h in hosts]
+        all_y = [gw["y"]] + [gw["y"] + h["oy"] for h in hosts]
+        pad = 20
+        gx = round((min(all_x) - pad) * scale)
+        gy = round((min(all_y) - pad) * scale)
+        gw_w = round((max(all_x) - min(all_x) + pad * 2) * scale)
+        gw_h = round((max(all_y) - min(all_y) + pad * 2) * scale)
+        col = gw["color"]
+        xml.append(f'<mxCell id="{gid}" value="{esc(sn)}" style="group;container=1;collapsible=1;'
+                   f'fillColor=none;strokeColor={col};strokeWidth=1;dashed=1;fontColor=#fff;fontSize=11;'
+                   f'verticalAlign=top;fontStyle=1;" vertex="1" parent="1">'
+                   f'<mxGeometry x="{gx}" y="{gy}" width="{gw_w}" height="{gw_h}" as="geometry"/></mxCell>')
+
+    shapes = {"gateway": "ellipse", "router": "shape=hexagon", "scanner": "shape=doubleCircle", "host": "rounded=1"}
+
+    # All nodes
+    all_nodes = list(data["gw_nodes"]) + list(data["scanner_nodes"]) + list(data["router_nodes"])
+    for gw in data["gw_nodes"]:
+        for h in data["subnet_hosts"].get(gw["subnet"], []):
+            node = dict(h)
+            node["x"] = gw["x"] + h["ox"]
+            node["y"] = gw["y"] + h["oy"]
+            all_nodes.append(node)
+
+    for n in all_nodes:
+        nid = n["id"]
+        x = round(n["x"] * scale)
+        y = round(n["y"] * scale)
+        sz = max(16, round(n["size"] * 4))
+        col = n["color"]
+        label = n.get("label", nid)
+        shape = shapes.get(n["nodeType"], "rounded=1")
+        style = (f'{shape};whiteSpace=wrap;fillColor={col};strokeColor=#333;fontColor=#fff;'
+                 f'fontSize=10;verticalAlign=bottom;spacingBottom=2;')
+        ports = ""
+        if n.get("ports"):
+            ports = "&#xa;" + esc(n["ports"])
+
+        parent = "1"
+        sn = n.get("subnet", "")
+        if sn in group_ids and n["nodeType"] in ("host", "gateway"):
+            parent = str(group_ids[sn])
+            hosts = data["subnet_hosts"].get(sn, [])
+            gw_data = next((g for g in data["gw_nodes"] if g["subnet"] == sn), None)
+            if gw_data:
+                all_x = [gw_data["x"]] + [gw_data["x"] + h["ox"] for h in hosts]
+                all_y = [gw_data["y"]] + [gw_data["y"] + h["oy"] for h in hosts]
+                pad = 20
+                min_x = min(all_x)
+                min_y = min(all_y)
+                x = round((n["x"] - min_x + pad) * scale - sz / 2)
+                y = round((n["y"] - min_y + pad) * scale - sz / 2)
+        else:
+            x = x - sz // 2
+            y = y - sz // 2
+
+        xml.append(f'<mxCell id="{cell_id}" value="{esc(label)}{ports}" style="{style}" '
+                   f'vertex="1" parent="{parent}">'
+                   f'<mxGeometry x="{x}" y="{y}" width="{sz}" height="{sz}" as="geometry"/></mxCell>')
+        node_ids[nid] = cell_id
+        cell_id += 1
+
+    # Subnet edges (gw -> host)
+    for gw in data["gw_nodes"]:
+        for h in data["subnet_hosts"].get(gw["subnet"], []):
+            if gw["id"] in node_ids and h["id"] in node_ids:
+                xml.append(f'<mxCell id="{cell_id}" edge="1" source="{node_ids[gw["id"]]}" '
+                           f'target="{node_ids[h["id"]]}" parent="1" '
+                           f'style="strokeColor=#2a2a35;strokeWidth=1;rounded=1;">'
+                           f'<mxGeometry relative="1" as="geometry"/></mxCell>')
+                cell_id += 1
+
+    # Route edges
+    for e in data["route_edges"]:
+        src, tgt = e["source"], e["target"]
+        if src in node_ids and tgt in node_ids:
+            xml.append(f'<mxCell id="{cell_id}" edge="1" source="{node_ids[src]}" '
+                       f'target="{node_ids[tgt]}" parent="1" '
+                       f'style="strokeColor=#555566;strokeWidth=2;rounded=1;">'
+                       f'<mxGeometry relative="1" as="geometry"/></mxCell>')
+            cell_id += 1
+
+    xml.append('</root></mxGraphModel></diagram></mxfile>')
+    with open(output_path, "w") as f:
+        f.write("\n".join(xml))
+    return cell_id - 2
+
+
+def export_csv(data, prefix):
+    """Export network map as CSV files for Visio."""
+    nodes_path = f"{prefix}_nodes.csv"
+    edges_path = f"{prefix}_edges.csv"
+
+    with open(nodes_path, "w") as f:
+        f.write("id,label,type,subnet,ports,hostname,x,y,color\n")
+        for n in data["gw_nodes"] + data["scanner_nodes"] + data["router_nodes"]:
+            label = n.get("label", n["id"]).replace('"', '""')
+            ports = n.get("ports", "").replace('"', '""')
+            hn = n.get("hostname", "").replace('"', '""')
+            f.write(f'"{n["id"]}","{label}","{n["nodeType"]}","{n["subnet"]}","{ports}","{hn}",{round(n["x"])},{round(n["y"])},"{n["color"]}"\n')
+        for gw in data["gw_nodes"]:
+            for h in data["subnet_hosts"].get(gw["subnet"], []):
+                label = h.get("label", h["id"]).replace('"', '""')
+                ports = h.get("ports", "").replace('"', '""')
+                hn = h.get("hostname", "").replace('"', '""')
+                x = round(gw["x"] + h["ox"])
+                y = round(gw["y"] + h["oy"])
+                f.write(f'"{h["id"]}","{label}","{h["nodeType"]}","{h["subnet"]}","{ports}","{hn}",{x},{y},"{h["color"]}"\n')
+
+    with open(edges_path, "w") as f:
+        f.write("source,target,type\n")
+        for gw in data["gw_nodes"]:
+            for h in data["subnet_hosts"].get(gw["subnet"], []):
+                f.write(f'"{gw["id"]}","{h["id"]}","subnet"\n')
+        for e in data["route_edges"]:
+            f.write(f'"{e["source"]}","{e["target"]}","route"\n')
+
+    return nodes_path, edges_path
+
+
 def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags, output_path):
     """Generate standalone HTML with sigma.js network map."""
     subnets = defaultdict(list)
@@ -1609,6 +1979,8 @@ def main():
     parser.add_argument("--trace-workers", type=int, default=20, help="concurrent traceroute threads (default: 20)")
     parser.add_argument("--max-hops", type=int, default=30, help="max hops per traceroute (default: 30)")
     parser.add_argument("--scanner", type=str, default=None, help="override scanner IP (auto-detected by default)")
+    parser.add_argument("--export-drawio", metavar="FILE", help="export draw.io XML file")
+    parser.add_argument("--export-csv", metavar="PREFIX", help="export CSV files (PREFIX_nodes.csv, PREFIX_edges.csv)")
     parser.add_argument("-v", "--verbose", action="store_true", help="verbose output")
     parser.add_argument("--debug", action="store_true", help="show network errors and debug info")
     args = parser.parse_args()
@@ -1733,7 +2105,16 @@ def main():
                 scanner_ips.add(lip)
         if scanner_ips:
             vprint(f"[+] Scanner NICs in scan/routes: {', '.join(sorted(scanner_ips))}")
+    graph_data = build_graph_data(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags)
     build_html(hosts, hostnames, routes, dict(host_sources), scanner_ips, latest_hosts, scan_times, host_timestamps, latest_tags, args.outfile)
+
+    if args.export_drawio:
+        n = export_drawio(graph_data, args.export_drawio)
+        print(f"[+] draw.io exported: {args.export_drawio} ({n} cells)")
+
+    if args.export_csv:
+        np, ep = export_csv(graph_data, args.export_csv)
+        print(f"[+] CSV exported: {np}, {ep}")
 
 
 if __name__ == "__main__":
