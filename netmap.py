@@ -671,7 +671,8 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
         Open ports: <span>{total_ports}</span><br>
         Subnets: <span>{len(subnet_list)}</span><br>
         Routers: <span>{total_routers}</span><br>
-        Routes: <span>{len(route_edges)}</span>
+        Routes: <span>{len(route_edges)}</span><br>
+        DNS resolved: <span>{sum(1 for v in hostnames.values() if v)}/{total_hosts}</span>
     </div>
     <div id="info">
         <h3 id="info-ip"></h3>
