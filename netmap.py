@@ -950,6 +950,45 @@ const hopExclusiveToSupernet = {{}};
     }});
 }})();
 
+// Per-supernet: find "last external hops" — the hop just before exclusive territory
+// Multiple = load balancers, collapsed into one LB group node
+const supLbGroups = {{}};  // snId -> {{ members: [{{id, label, hostname}}], lbNodeId: string }}
+const lbGroupMembers = {{}};  // lbNodeId -> [{{id, label, hostname}}]
+const hopReplacedByLb = {{}};  // original hop id -> lbNodeId
+(function() {{
+    SUPERNET_NODES.forEach(sn => {{
+        const snId = sn.id;
+        const subs = sn.subnets || [];
+        const lastExtHops = new Set();
+        subs.forEach(subnet => {{
+            const path = SUBNET_ROUTES[subnet];
+            if (!path || path.length === 0) return;
+            // Walk path, find last non-exclusive hop before first exclusive hop
+            let lastExt = null;
+            for (let j = 0; j < path.length; j++) {{
+                const hop = path[j];
+                if (hop.startsWith("gw:") || hop.startsWith("sn:") || hop.startsWith("???:")) continue;
+                if (hopExclusiveToSupernet[hop] === snId) break;
+                lastExt = hop;
+            }}
+            if (lastExt) lastExtHops.add(lastExt);
+        }});
+        if (lastExtHops.size > 1) {{
+            const members = [...lastExtHops].map(hid => {{
+                const r = ROUTERS.find(rr => rr.id === hid);
+                return {{ id: hid, label: r ? r.label : hid, hostname: r ? (r.hostname || hid) : hid }};
+            }});
+            const lbId = "lb:" + snId;
+            supLbGroups[snId] = {{ members, lbNodeId: lbId }};
+            lbGroupMembers[lbId] = members;
+            lastExtHops.forEach(hid => {{ hopReplacedByLb[hid] = lbId; }});
+        }}
+    }});
+}})();
+
+const expandedLbGroups = new Set();
+const lbChildren = {{}};
+
 const midRouters = [];
 const deferredRouters = [];  // exclusive to a supernet, added on expand
 ROUTERS.forEach(n => {{
@@ -961,6 +1000,10 @@ ROUTERS.forEach(n => {{
         deferredRouters.push(n);
         return;
     }}
+    if (hopReplacedByLb[n.id]) {{
+        deferredRouters.push(n);
+        return;
+    }}
     if (!graph.hasNode(n.id)) {{
         graph.addNode(n.id, {{
             x: n.x, y: n.y, size: n.size, color: n.color,
@@ -969,6 +1012,21 @@ ROUTERS.forEach(n => {{
             routeRole: n.routeRole
         }});
     }}
+}});
+
+// Add LB group nodes
+Object.entries(supLbGroups).forEach(([snId, grp]) => {{
+    const snNode = graph.hasNode(snId) ? graph.getNodeAttributes(snId) : null;
+    const x = snNode ? snNode.x + 60 : 0;
+    const y = snNode ? snNode.y + 30 : 0;
+    const memberNames = grp.members.map(m => m.hostname || m.label).join(", ");
+    graph.addNode(grp.lbNodeId, {{
+        x, y, size: 10, color: "#ffaa44",
+        label: `LB (${{grp.members.length}})`,
+        hostname: memberNames, subnet: "", ports: "", port_count: 0,
+        nodeType: "loadbalancer", originalColor: "#ffaa44", originalSize: 10,
+        lbMembers: grp.members
+    }});
 }});
 
 SCANNERS.forEach(sc => {{
@@ -990,6 +1048,8 @@ function resolveNode(nodeId) {{
     // If it's a gateway hidden in a supernet, resolve to supernet
     const sn = nodeId.replace("gw:", "");
     if (SUBNET_TO_SUPERNET[sn]) return SUBNET_TO_SUPERNET[sn];
+    // If hop replaced by LB group, resolve to LB node
+    if (hopReplacedByLb[nodeId] && graph.hasNode(hopReplacedByLb[nodeId])) return hopReplacedByLb[nodeId];
     // If it's a deferred router exclusive to a supernet, resolve to that supernet
     if (hopExclusiveToSupernet[nodeId]) return hopExclusiveToSupernet[nodeId];
     return nodeId;
@@ -1412,7 +1472,54 @@ function toggleSupernet(snId) {{
     else expandSupernet(snId);
 }}
 
-// Double-click on gateway/supernet = expand/collapse
+// LB group expand/collapse
+function expandLbGroup(lbId) {{
+    if (expandedLbGroups.has(lbId) || !graph.hasNode(lbId)) return;
+    const lbAttrs = graph.getNodeAttributes(lbId);
+    const members = lbGroupMembers[lbId] || [];
+    if (members.length === 0) return;
+    lbChildren[lbId] = [];
+    const spacing = 25;
+    const totalW = (members.length - 1) * spacing;
+    members.forEach((m, i) => {{
+        const router = ROUTERS.find(r => r.id === m.id);
+        if (!router || graph.hasNode(m.id)) return;
+        graph.addNode(m.id, {{
+            x: lbAttrs.x - totalW / 2 + i * spacing,
+            y: lbAttrs.y - 20,
+            size: router.size || 6, color: "#ffaa44",
+            label: m.hostname || m.label || m.id,
+            hostname: m.hostname || "", subnet: "", ports: "", port_count: 0,
+            nodeType: "router", originalColor: "#ffaa44", originalSize: router.size || 6,
+            parentLb: lbId
+        }});
+        lbChildren[lbId].push(m.id);
+        try {{ graph.addEdge(lbId, m.id, {{color: "#ffaa44", size: 1, originalEdgeColor: "#ffaa44", originalEdgeSize: 1}}); }} catch(ex) {{}}
+    }});
+    expandedLbGroups.add(lbId);
+    rebuildAllRouteEdges();
+    renderer.refresh();
+}}
+
+function collapseLbGroup(lbId) {{
+    if (!expandedLbGroups.has(lbId)) return;
+    const children = lbChildren[lbId] || [];
+    children.forEach(cid => {{
+        if (graph.hasNode(cid)) {{
+            graph.forEachEdge(cid, (edge) => {{ try {{ graph.dropEdge(edge); }} catch(ex) {{}} }});
+            graph.dropNode(cid);
+        }}
+    }});
+    const toRemove = [];
+    graph.forEachEdge(lbId, (edge) => toRemove.push(edge));
+    toRemove.forEach(e => {{ try {{ graph.dropEdge(e); }} catch(ex) {{}} }});
+    delete lbChildren[lbId];
+    expandedLbGroups.delete(lbId);
+    rebuildAllRouteEdges();
+    renderer.refresh();
+}}
+
+// Double-click on gateway/supernet/lb = expand/collapse
 sigmaContainer.addEventListener("dblclick", (e) => {{
     const nodeAtPos = renderer.getNodeAtPosition({{x: e.offsetX, y: e.offsetY}});
     if (!nodeAtPos) return;
@@ -1420,6 +1527,9 @@ sigmaContainer.addEventListener("dblclick", (e) => {{
     if (attrs.nodeType === "supernet") {{
         toggleSupernet(nodeAtPos);
         updateLegendStates();
+    }} else if (attrs.nodeType === "loadbalancer" && nodeAtPos.startsWith("lb:")) {{
+        if (expandedLbGroups.has(nodeAtPos)) collapseLbGroup(nodeAtPos);
+        else expandLbGroup(nodeAtPos);
     }} else if (attrs.nodeType === "gateway") {{
         toggleSubnet(attrs.subnet);
         updateLegendStates();
@@ -1653,6 +1763,14 @@ renderer.on("downNode", ({{ node }}) => {{
                 }}
             }}
         }});
+    }} else if (attrs.nodeType === "loadbalancer" && node.startsWith("lb:") && expandedLbGroups.has(node)) {{
+        const children = lbChildren[node] || [];
+        children.forEach(cid => {{
+            if (graph.hasNode(cid)) {{
+                const ca = graph.getNodeAttributes(cid);
+                dragChildOffsets.push({{id: cid, ox: ca.x - attrs.x, oy: ca.y - attrs.y}});
+            }}
+        }});
     }} else if (attrs.nodeType === "gateway" && expanded.has(attrs.subnet)) {{
         const hosts = SUBNET_HOSTS[attrs.subnet] || [];
         hosts.forEach(h => {{
@@ -1719,8 +1837,19 @@ renderer.on("enterNode", ({{ node }}) => {{
     const src = attrs.sources ? `<div style="color:#888;font-size:10px;margin-top:2px">src: ${{attrs.sources}}</div>` : "";
     const lastSeen = attrs.lastSeen ? `<div style="color:#aaa;font-size:10px">last seen: ${{attrs.lastSeen}}</div>` : "";
     const staleTag = attrs.stale ? `<div style="color:#ff3333;font-size:11px;font-weight:bold">[STALE — not in latest scan]</div>` : "";
-    const ntype = attrs.nodeType === "scanner" ? `<div style="color:#44ff44;font-size:11px">[SCANNER]</div>` : attrs.nodeType === "router" && attrs.originalColor === "#44ddff" ? `<div style="color:#44ddff;font-size:11px">[DEFAULT GATEWAY]</div>` : attrs.nodeType === "router" ? `<div style="color:#888;font-size:11px">[ROUTER]</div>` : attrs.nodeType === "gateway" ? `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>` : "";
-    let dispId = node.startsWith("gw:") ? node.replace("gw:","") : node.startsWith("???:") ? attrs.label || "??? (unknown hop)" : node;
+    let ntype = "";
+    if (attrs.nodeType === "scanner") ntype = `<div style="color:#44ff44;font-size:11px">[SCANNER]</div>`;
+    else if (attrs.nodeType === "loadbalancer" && node.startsWith("lb:")) {{
+        const members = lbGroupMembers[node] || [];
+        const memberList = members.map(m => `<div style="color:#ffaa44;font-size:10px;margin-left:8px">• ${{m.hostname || m.label}}</div>`).join("");
+        ntype = `<div style="color:#ffaa44;font-size:11px">[LOAD BALANCER GROUP] dbl-click to expand</div>${{memberList}}`;
+    }}
+    else if (attrs.nodeType === "loadbalancer") ntype = `<div style="color:#ffaa44;font-size:11px">[LOAD BALANCER]</div>`;
+    else if (attrs.nodeType === "router" && attrs.originalColor === "#44ddff") ntype = `<div style="color:#44ddff;font-size:11px">[DEFAULT GATEWAY]</div>`;
+    else if (attrs.nodeType === "router") ntype = `<div style="color:#888;font-size:11px">[ROUTER]</div>`;
+    else if (attrs.nodeType === "gateway") ntype = `<div style="color:#88aaff;font-size:11px">[GATEWAY] dbl-click to expand</div>`;
+    else if (attrs.nodeType === "supernet") ntype = `<div style="color:#bb88ff;font-size:11px">[SUPERNET] dbl-click to expand</div>`;
+    let dispId = node.startsWith("gw:") ? node.replace("gw:","") : node.startsWith("???:") ? attrs.label || "??? (unknown hop)" : node.startsWith("lb:") ? attrs.label : node.startsWith("sn:") ? attrs.label : node;
     tooltip.innerHTML = `<div class="tt-ip">${{dispId}}</div>${{ntype}}${{staleTag}}${{hn}}${{lastSeen}}${{ports}}${{src}}`;
     tooltip.style.display = "block";
     containerEl.style.cursor = "pointer";
