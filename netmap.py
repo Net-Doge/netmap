@@ -1446,31 +1446,33 @@ function expandSupernet(snId) {{
     rebuildAllRouteEdges();
 
     // Remove hops that don't reach any gateway — only keep those on a path to a /24
+    // BFS from gateways backward — only keep hops that can reach a /24
     const gwIds = new Set(subs.map(s => "gw:" + s).filter(g => graph.hasNode(g)));
-    let changed = true;
-    while (changed) {{
-        changed = false;
-        [...internalHops].forEach(hop => {{
-            if (!graph.hasNode(hop)) return;
-            // Check if this hop has any neighbor that is a gateway or supernet
-            let reachesGw = false;
-            graph.forEachNeighbor(hop, (nb) => {{
-                if (gwIds.has(nb) || nb === snId) reachesGw = true;
-                // Or neighbor reaches a gateway (not another bare hop)
-                const nAttrs = graph.getNodeAttributes(nb);
-                if (nAttrs.nodeType === "gateway") reachesGw = true;
+    const reachable = new Set();
+    const bfsQueue = [...gwIds];
+    while (bfsQueue.length > 0) {{
+        const cur = bfsQueue.shift();
+        if (reachable.has(cur)) continue;
+        reachable.add(cur);
+        if (graph.hasNode(cur)) {{
+            graph.forEachNeighbor(cur, nb => {{
+                if (!reachable.has(nb) && internalHops.has(nb)) {{
+                    bfsQueue.push(nb);
+                }}
             }});
-            if (!reachesGw) {{
-                graph.dropNode(hop);
-                const idx = supernetChildren[snId].indexOf(hop);
-                if (idx >= 0) supernetChildren[snId].splice(idx, 1);
-                const ci = allChildNodes.findIndex(c => c.id === hop);
-                if (ci >= 0) allChildNodes.splice(ci, 1);
-                internalHops.delete(hop);
-                changed = true;
-            }}
-        }});
+        }}
     }}
+    // Remove unreachable internal hops
+    [...internalHops].forEach(hop => {{
+        if (!reachable.has(hop) && graph.hasNode(hop)) {{
+            graph.dropNode(hop);
+            const idx = supernetChildren[snId].indexOf(hop);
+            if (idx >= 0) supernetChildren[snId].splice(idx, 1);
+            const ci = allChildNodes.findIndex(c => c.id === hop);
+            if (ci >= 0) allChildNodes.splice(ci, 1);
+            internalHops.delete(hop);
+        }}
+    }});
 
     // D3-force layout on supernet children
     const childSet = new Set(allChildNodes.map(c => c.id));
