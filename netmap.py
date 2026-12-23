@@ -974,6 +974,36 @@ function addCollapsedRouteEdges() {{
     }});
 }}
 addCollapsedRouteEdges();
+
+// Spread router nodes that share edges to reduce crossings
+(function spreadRouters() {{
+    const routerIds = [];
+    graph.forEachNode((id, attrs) => {{
+        if (attrs.nodeType === "router" || attrs.nodeType === "firsthop") routerIds.push(id);
+    }});
+    // Group routers by their neighbors (shared edges = close neighbors)
+    for (let pass = 0; pass < 3; pass++) {{
+        routerIds.forEach(rid => {{
+            if (!graph.hasNode(rid)) return;
+            const neighbors = graph.neighbors(rid);
+            const rAttrs = graph.getNodeAttributes(rid);
+            // Push away from other routers at same depth
+            routerIds.forEach(other => {{
+                if (other === rid || !graph.hasNode(other)) return;
+                const oAttrs = graph.getNodeAttributes(other);
+                const dx = rAttrs.x - oAttrs.x;
+                const dy = rAttrs.y - oAttrs.y;
+                const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                if (dist < 40) {{
+                    const push = (40 - dist) / 2;
+                    graph.setNodeAttribute(rid, "x", rAttrs.x + (dx / dist) * push);
+                    graph.setNodeAttribute(rid, "y", rAttrs.y + (dy / dist) * push);
+                }}
+            }});
+        }});
+    }}
+}})();
+
 let routeViewExpanded = false;
 
 function expandRoutes() {{
@@ -1123,6 +1153,13 @@ const renderer = new Sigma(graph, sigmaContainer, {{
     defaultEdgeColor: "#1e1e28",
     defaultEdgeType: "arrow",
     enableEdgeEvents: false,
+    edgeReducer: (edge, data) => {{
+        const res = {{ ...data }};
+        if (res.isRoute) {{
+            res.size = Math.max(0.5, res.size || 1.5);
+        }}
+        return res;
+    }},
     doubleClickZoomingDuration: 0,
     labelRenderer: (context, data, settings) => {{
         if (data.stale) {{
