@@ -1446,16 +1446,32 @@ function expandSupernet(snId) {{
     // Rebuild route edges so force sim has edges to work with
     rebuildAllRouteEdges();
 
-    // Remove orphaned internal hop nodes
-    [...internalHops].forEach(hop => {{
-        if (graph.hasNode(hop) && graph.degree(hop) === 0) {{
-            graph.dropNode(hop);
-            const idx = supernetChildren[snId].indexOf(hop);
-            if (idx >= 0) supernetChildren[snId].splice(idx, 1);
-            const ci = allChildNodes.findIndex(c => c.id === hop);
-            if (ci >= 0) allChildNodes.splice(ci, 1);
-        }}
-    }});
+    // Remove hops that don't reach any gateway — only keep those on a path to a /24
+    const gwIds = new Set(subs.map(s => "gw:" + s).filter(g => graph.hasNode(g)));
+    let changed = true;
+    while (changed) {{
+        changed = false;
+        [...internalHops].forEach(hop => {{
+            if (!graph.hasNode(hop)) return;
+            // Check if this hop has any neighbor that is a gateway or supernet
+            let reachesGw = false;
+            graph.forEachNeighbor(hop, (nb) => {{
+                if (gwIds.has(nb) || nb === snId) reachesGw = true;
+                // Or neighbor reaches a gateway (not another bare hop)
+                const nAttrs = graph.getNodeAttributes(nb);
+                if (nAttrs.nodeType === "gateway") reachesGw = true;
+            }});
+            if (!reachesGw) {{
+                graph.dropNode(hop);
+                const idx = supernetChildren[snId].indexOf(hop);
+                if (idx >= 0) supernetChildren[snId].splice(idx, 1);
+                const ci = allChildNodes.findIndex(c => c.id === hop);
+                if (ci >= 0) allChildNodes.splice(ci, 1);
+                internalHops.delete(hop);
+                changed = true;
+            }}
+        }});
+    }}
 
     // D3-force layout on supernet children
     const childSet = new Set(allChildNodes.map(c => c.id));
