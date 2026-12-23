@@ -1681,16 +1681,12 @@ document.getElementById("btn-export-drawio").onclick = () => {{
 }};
 
 
-// Auto-load saved layout or run force layout
+// Auto-load saved layout (no auto FA2 — radial positions are final)
 const savedLayout = localStorage.getItem(getLayoutKey());
 if (savedLayout) {{
     try {{
         loadPositions(JSON.parse(savedLayout));
-    }} catch(ex) {{
-        runForceLayout();
-    }}
-}} else {{
-    runForceLayout();
+    }} catch(ex) {{}}
 }}
 </script>
 </body>
