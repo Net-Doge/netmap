@@ -1813,7 +1813,8 @@ document.getElementById("btn-export-drawio").onclick = () => {{
         }}
     }});
 
-    // Export visible nodes using CURRENT positions and colors
+    // Collect node XML first, assign IDs, then write edges before nodes for z-order
+    const nodeXmlParts = [];
     graph.forEachNode((n, a) => {{
         const x = Math.round(a.x * scale);
         const y = Math.round(a.y * scale);
@@ -1831,7 +1832,6 @@ document.getElementById("btn-export-drawio").onclick = () => {{
         const style = `${{shape}};whiteSpace=wrap;fillColor=${{curColor}};strokeColor=#333;fontColor=#fff;fontSize=10;verticalAlign=bottom;spacingBottom=2;labelPosition=center;align=center;`;
         const esc = label.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 
-        // Parent = subnet group if expanded and node belongs to it
         let parent = "1";
         const sn = a.subnet;
         if (sn && groupIds[sn] && expanded.has(sn)) {{
@@ -1850,22 +1850,25 @@ document.getElementById("btn-export-drawio").onclick = () => {{
                 minY = Math.min(minY, ga.y);
                 const relX = Math.round((a.x - minX + pad) * scale - sz/2);
                 const relY = Math.round((a.y - minY + pad) * scale - sz/2);
-                xml += `<mxCell id="${{cellId}}" value="${{esc}}" style="${{style}}" vertex="1" parent="${{parent}}"><mxGeometry x="${{relX}}" y="${{relY}}" width="${{sz}}" height="${{sz}}" as="geometry"/></mxCell>\\n`;
+                nodeXmlParts.push(`<mxCell id="${{cellId}}" value="${{esc}}" style="${{style}}" vertex="1" parent="${{parent}}"><mxGeometry x="${{relX}}" y="${{relY}}" width="${{sz}}" height="${{sz}}" as="geometry"/></mxCell>\\n`);
                 nodeIds[n] = cellId++;
                 return;
             }}
         }}
-        xml += `<mxCell id="${{cellId}}" value="${{esc}}" style="${{style}}" vertex="1" parent="1"><mxGeometry x="${{x - sz/2}}" y="${{y - sz/2}}" width="${{sz}}" height="${{sz}}" as="geometry"/></mxCell>\\n`;
+        nodeXmlParts.push(`<mxCell id="${{cellId}}" value="${{esc}}" style="${{style}}" vertex="1" parent="1"><mxGeometry x="${{x - sz/2}}" y="${{y - sz/2}}" width="${{sz}}" height="${{sz}}" as="geometry"/></mxCell>\\n`);
         nodeIds[n] = cellId++;
     }});
 
-    // Edges with current colors
+    // Edges first (behind nodes in draw.io z-order)
     graph.forEachEdge((e, a, src, tgt) => {{
         if (!(src in nodeIds) || !(tgt in nodeIds)) return;
         const curColor = graph.getEdgeAttributes(e).color || a.originalEdgeColor || "#555";
         const curSize = graph.getEdgeAttributes(e).size || a.originalEdgeSize || 1;
         xml += `<mxCell id="${{cellId++}}" edge="1" source="${{nodeIds[src]}}" target="${{nodeIds[tgt]}}" parent="1" style="strokeColor=${{curColor}};strokeWidth=${{Math.max(1, Math.round(curSize))}};rounded=1;"><mxGeometry relative="1" as="geometry"/></mxCell>\\n`;
     }});
+
+    // Nodes on top
+    xml += nodeXmlParts.join("");
     xml += '</root>\\n</mxGraphModel>\\n</diagram>\\n</mxfile>';
     const blob = new Blob([xml], {{type: "application/xml"}});
     const a = document.createElement("a");
