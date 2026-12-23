@@ -1388,12 +1388,14 @@ function loadPositions(pos) {{
 function runForceLayout() {{
     if (typeof ForceAtlas2 !== "undefined") {{
         const settings = ForceAtlas2.inferSettings(graph);
-        settings.gravity = 0.5;
-        settings.scalingRatio = 30;
+        const nc = graph.order;
+        settings.gravity = 0.3;
+        settings.scalingRatio = nc > 100 ? 80 : 30;
         settings.barnesHutOptimize = true;
         settings.strongGravityMode = false;
-        settings.slowDown = 3;
-        ForceAtlas2.assign(graph, {{settings: settings, iterations: 500}});
+        settings.slowDown = 5;
+        const iters = nc > 500 ? 1000 : nc > 100 ? 700 : 500;
+        ForceAtlas2.assign(graph, {{settings: settings, iterations: iters}});
     }} else {{
         const nodes = graph.nodes();
         for (let iter = 0; iter < 500; iter++) {{
@@ -1405,7 +1407,7 @@ function runForceLayout() {{
                     const b = graph.getNodeAttributes(nodes[j]);
                     let dx = a.x - b.x, dy = a.y - b.y;
                     let d2 = dx*dx + dy*dy + 1;
-                    let rep = 2000 / d2;
+                    let rep = 5000 / d2;
                     forces[nodes[i]].fx += dx * rep;
                     forces[nodes[i]].fy += dy * rep;
                     forces[nodes[j]].fx -= dx * rep;
