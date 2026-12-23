@@ -899,6 +899,7 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sigma.js/2.4.0/sigma.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/graphology/0.25.4/graphology.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/graphology-layout-forceatlas2@0.10.1/build/graphology-layout-forceatlas2.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
 
 <script>
 const GW_NODES = {json.dumps(gw_nodes, separators=(',', ':'))};
@@ -1449,82 +1450,42 @@ function expandSupernet(snId) {{
         }}
     }});
 
-    // Mini force-directed layout on just supernet children
-    // Connected nodes attract, all nodes repel, gravity pulls toward supernet center
+    // D3-force layout on supernet children
     const childSet = new Set(allChildNodes.map(c => c.id));
-    const positions = {{}};
-    allChildNodes.forEach(c => {{ positions[c.id] = {{x: c.x, y: c.y}}; }});
 
-    // Collect internal edges
-    const internalEdges = [];
+    // Collect internal edges for D3 links
+    const d3links = [];
     graph.forEachEdge((e, attrs, src, tgt) => {{
         if (childSet.has(src) && childSet.has(tgt)) {{
-            internalEdges.push([src, tgt]);
+            d3links.push({{source: src, target: tgt}});
         }} else if (src === snId && childSet.has(tgt)) {{
-            internalEdges.push([src, tgt]);
+            d3links.push({{source: "__sn__", target: tgt}});
         }} else if (childSet.has(src) && tgt === snId) {{
-            internalEdges.push([src, tgt]);
+            d3links.push({{source: src, target: "__sn__"}});
         }}
     }});
 
-    const snPos = {{x: snAttrs.x, y: snAttrs.y}};
-    const springLen = 30;
-    const springK = 0.15;
-    const repK = 800;
-    const gravK = 0.02;
-    const dt = 1.0;
-
-    for (let iter = 0; iter < 80; iter++) {{
-        const forces = {{}};
-        allChildNodes.forEach(c => {{ forces[c.id] = {{fx: 0, fy: 0}}; }});
-
-        // Repulsion between all children
-        for (let i = 0; i < allChildNodes.length; i++) {{
-            for (let j = i + 1; j < allChildNodes.length; j++) {{
-                const a = allChildNodes[i], b = allChildNodes[j];
-                const pa = positions[a.id], pb = positions[b.id];
-                let dx = pa.x - pb.x, dy = pa.y - pb.y;
-                let dist = Math.sqrt(dx * dx + dy * dy) || 1;
-                const f = repK / (dist * dist);
-                const fx = (dx / dist) * f, fy = (dy / dist) * f;
-                forces[a.id].fx += fx; forces[a.id].fy += fy;
-                forces[b.id].fx -= fx; forces[b.id].fy -= fy;
-            }}
-        }}
-
-        // Spring attraction along edges
-        internalEdges.forEach(([src, tgt]) => {{
-            const pa = src === snId ? snPos : positions[src];
-            const pb = tgt === snId ? snPos : positions[tgt];
-            if (!pa || !pb) return;
-            let dx = pb.x - pa.x, dy = pb.y - pa.y;
-            let dist = Math.sqrt(dx * dx + dy * dy) || 1;
-            const f = springK * (dist - springLen);
-            const fx = (dx / dist) * f, fy = (dy / dist) * f;
-            if (src !== snId && forces[src]) {{ forces[src].fx += fx; forces[src].fy += fy; }}
-            if (tgt !== snId && forces[tgt]) {{ forces[tgt].fx -= fx; forces[tgt].fy -= fy; }}
-        }});
-
-        // Gravity toward supernet center
-        allChildNodes.forEach(c => {{
-            const p = positions[c.id];
-            forces[c.id].fx += (snPos.x - p.x) * gravK;
-            forces[c.id].fy += (snPos.y - p.y) * gravK;
-        }});
-
-        // Apply forces
-        allChildNodes.forEach(c => {{
-            const p = positions[c.id], f = forces[c.id];
-            p.x += f.fx * dt;
-            p.y += f.fy * dt;
-        }});
-    }}
-
-    // Apply final positions to graph
+    // Build D3 nodes array — supernet node pinned at center
+    const d3nodes = [{{id: "__sn__", fx: snAttrs.x, fy: snAttrs.y}}];
     allChildNodes.forEach(c => {{
-        if (graph.hasNode(c.id)) {{
-            graph.setNodeAttribute(c.id, "x", positions[c.id].x);
-            graph.setNodeAttribute(c.id, "y", positions[c.id].y);
+        d3nodes.push({{id: c.id, x: c.x, y: c.y}});
+    }});
+
+    const sim = d3.forceSimulation(d3nodes)
+        .force("center", d3.forceCenter(snAttrs.x, snAttrs.y).strength(0.50))
+        .force("charge", d3.forceManyBody().strength(-17.08))
+        .force("link", d3.forceLink(d3links).id(d => d.id).strength(1.00).distance(30))
+        .stop();
+
+    // Run 120 ticks synchronously
+    for (let i = 0; i < 120; i++) sim.tick();
+
+    // Apply final positions
+    d3nodes.forEach(n => {{
+        if (n.id === "__sn__") return;
+        if (graph.hasNode(n.id)) {{
+            graph.setNodeAttribute(n.id, "x", n.x);
+            graph.setNodeAttribute(n.id, "y", n.y);
         }}
     }});
 
@@ -2032,52 +1993,31 @@ function loadPositions(pos) {{
 }}
 
 function runForceLayout() {{
-    if (typeof ForceAtlas2 !== "undefined") {{
-        const settings = ForceAtlas2.inferSettings(graph);
-        const nc = graph.order;
-        settings.gravity = 0.1;
-        settings.scalingRatio = nc > 100 ? 150 : 60;
-        settings.barnesHutOptimize = true;
-        settings.strongGravityMode = false;
-        settings.slowDown = 10;
-        const iters = nc > 500 ? 200 : nc > 100 ? 150 : 100;
-        ForceAtlas2.assign(graph, {{settings: settings, iterations: iters}});
-    }} else {{
-        const nodes = graph.nodes();
-        for (let iter = 0; iter < 500; iter++) {{
-            const forces = {{}};
-            nodes.forEach(n => forces[n] = {{fx: 0, fy: 0}});
-            for (let i = 0; i < nodes.length; i++) {{
-                const a = graph.getNodeAttributes(nodes[i]);
-                for (let j = i + 1; j < nodes.length; j++) {{
-                    const b = graph.getNodeAttributes(nodes[j]);
-                    let dx = a.x - b.x, dy = a.y - b.y;
-                    let d2 = dx*dx + dy*dy + 1;
-                    let rep = 5000 / d2;
-                    forces[nodes[i]].fx += dx * rep;
-                    forces[nodes[i]].fy += dy * rep;
-                    forces[nodes[j]].fx -= dx * rep;
-                    forces[nodes[j]].fy -= dy * rep;
-                }}
-            }}
-            graph.forEachEdge((e, ea, src, tgt) => {{
-                const a = graph.getNodeAttributes(src);
-                const b = graph.getNodeAttributes(tgt);
-                let dx = b.x - a.x, dy = b.y - a.y;
-                let d = Math.sqrt(dx*dx + dy*dy) + 0.1;
-                let attr = (d - 40) * 0.005;
-                forces[src].fx += dx * attr;
-                forces[src].fy += dy * attr;
-                forces[tgt].fx -= dx * attr;
-                forces[tgt].fy -= dy * attr;
-            }});
-            nodes.forEach(n => {{
-                const a = graph.getNodeAttributes(n);
-                graph.setNodeAttribute(n, "x", a.x + Math.max(-8, Math.min(8, forces[n].fx)));
-                graph.setNodeAttribute(n, "y", a.y + Math.max(-8, Math.min(8, forces[n].fy)));
-            }});
+    const d3nodes = [];
+    const d3links = [];
+    const idMap = {{}};
+    graph.forEachNode((n, attrs) => {{
+        const entry = {{id: n, x: attrs.x, y: attrs.y}};
+        idMap[n] = entry;
+        d3nodes.push(entry);
+    }});
+    graph.forEachEdge((e, attrs, src, tgt) => {{
+        if (idMap[src] && idMap[tgt]) {{
+            d3links.push({{source: src, target: tgt}});
         }}
-    }}
+    }});
+    const sim = d3.forceSimulation(d3nodes)
+        .force("center", d3.forceCenter(0, 0).strength(0.50))
+        .force("charge", d3.forceManyBody().strength(-17.08))
+        .force("link", d3.forceLink(d3links).id(d => d.id).strength(1.00).distance(30))
+        .stop();
+    const nc = graph.order;
+    const ticks = nc > 500 ? 200 : nc > 100 ? 150 : 120;
+    for (let i = 0; i < ticks; i++) sim.tick();
+    d3nodes.forEach(n => {{
+        graph.setNodeAttribute(n.id, "x", n.x);
+        graph.setNodeAttribute(n.id, "y", n.y);
+    }});
     renderer.refresh();
     localStorage.setItem(getLayoutKey(), JSON.stringify(savePositions()));
 }}
