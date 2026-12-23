@@ -47,7 +47,7 @@ Feed it one or more scan files and it builds a visual map of every host, grouped
 ### 1. Install
 
 ```bash
-git clone https://github.com/YOUR_USER/netmap.git
+git clone https://github.com/net-doge/netmap.git
 cd netmap
 ```
 
