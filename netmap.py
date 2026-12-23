@@ -736,6 +736,35 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
                 last_hop_set.add(h)
                 break
 
+    # Find "last shared hop" before each supernet — the boundary router
+    # Precompute: which supernets does each hop serve?
+    hop_to_supernets = defaultdict(set)
+    for sn2, rdata2 in (routes or {}).items():
+        r2 = [resolve_hop(hh) for hh in rdata2["hops"]]
+        parent_sn = None
+        for sk, sv in supernets.items():
+            if sn2 in sv and len(sv) > 1:
+                parent_sn = sk
+                break
+        tag = parent_sn if parent_sn else ("standalone:" + sn2)
+        for h in r2:
+            if not h.startswith("???:"):
+                hop_to_supernets[h].add(tag)
+
+    boundary_hops = set()
+    for subnet, rdata in (routes or {}).items():
+        hops = rdata["hops"]
+        resolved = [resolve_hop(h) for h in hops]
+        last_shared = None
+        for h in resolved:
+            if h.startswith("???:"):
+                continue
+            if len(hop_to_supernets.get(h, set())) == 1:
+                if last_shared:
+                    boundary_hops.add(last_shared)
+                break
+            last_shared = h
+
     unplaced = router_set - set(router_positions.keys())
     for ri, rip in enumerate(sorted(unplaced)):
         angle = 2 * math.pi * ri / max(len(unplaced), 1)
@@ -770,7 +799,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             "ports": "",
             "port_count": 0,
             "nodeType": "router",
-            "routeRole": "first" if is_first else "last" if is_last else "mid",
+            "routeRole": "first" if is_first else "boundary" if rip in boundary_hops else "last" if is_last else "mid",
         })
 
     seen_edges = set()
@@ -975,11 +1004,11 @@ const lbChildren = {{}};
 const midRouters = [];
 const deferredRouters = [];  // exclusive to a supernet, added on expand
 ROUTERS.forEach(n => {{
-    if (n.routeRole === "mid") {{
+    if (n.routeRole === "mid" || n.routeRole === "last") {{
         midRouters.push(n);
         return;
     }}
-    if (hopExclusiveToSupernet[n.id] && n.routeRole !== "first") {{
+    if (hopExclusiveToSupernet[n.id] && n.routeRole !== "first" && n.routeRole !== "boundary") {{
         deferredRouters.push(n);
         return;
     }}
