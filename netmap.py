@@ -588,7 +588,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             col = i % cols
             row = i // cols
             ox = col * spacing - (cols * spacing) / 2
-            oy = (row + 1) * spacing
+            oy = -((row + 1) * spacing)
             sources = sorted(host_sources.get(ip, []))
             stale = ip not in latest_hosts and len(scan_times) > 1
             src_times = []
@@ -1182,7 +1182,7 @@ function expandSupernet(snId) {{
         const col = i % cols;
         const row = Math.floor(i / cols);
         const gx = snAttrs.x - totalW / 2 + col * spacing;
-        const gy = snAttrs.y + (row + 1) * spacing;
+        const gy = snAttrs.y - (row + 1) * spacing;
         if (!graph.hasNode(gwData.id)) {{
             graph.addNode(gwData.id, {{
                 x: gx, y: gy, size: gwData.size, color: gwData.color,
