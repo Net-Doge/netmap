@@ -598,6 +598,14 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         r = outer_radius * 0.3
         router_positions[rip] = (r * math.cos(angle), r * math.sin(angle))
 
+    # Identify last-hop routers (directly connected to a gateway)
+    last_hop_set = set()
+    for subnet, rdata in (routes or {}).items():
+        hops = rdata["hops"]
+        resolved = [resolve_hop(h) for h in hops]
+        if resolved:
+            last_hop_set.add(resolved[-1])
+
     router_nodes = []
     for ri, rip in enumerate(sorted(router_set)):
         hn = hostnames.get(rip, "")
@@ -610,8 +618,10 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             label = rip
         rx, ry = router_positions.get(rip, (0, 0))
         depth = router_depth.get(rip, 0)
-        rcolor = "#44ddff" if depth == 1 else "#555566"
-        rsize = 10 if depth == 1 else 6
+        is_last = rip in last_hop_set
+        is_first = depth == 1
+        rcolor = "#44ddff" if is_first else "#aa88ff" if is_last else "#555566"
+        rsize = 10 if is_first else 8 if is_last else 6
         router_nodes.append({
             "id": rip,
             "label": label,
@@ -624,6 +634,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             "ports": "",
             "port_count": 0,
             "nodeType": "router",
+            "routeRole": "first" if is_first else "last" if is_last else "mid",
         })
 
     seen_edges = set()
@@ -702,6 +713,7 @@ body {{ background: #0a0a0f; color: #c8c8d0; font-family: 'Consolas', 'Monaco', 
     <div id="settings-menu" style="display:none;position:absolute;right:0;top:100%;margin-top:4px;background:#161620;border:1px solid #3a3a4a;border-radius:5px;padding:6px;z-index:30;min-width:160px">
         <button id="btn-expand-all" class="ctrl-btn" style="width:100%;margin-bottom:4px">Expand All</button>
         <button id="btn-collapse-all" class="ctrl-btn" style="width:100%;margin-bottom:4px">Collapse All</button>
+        <button id="btn-toggle-routes" class="ctrl-btn" style="width:100%;margin-bottom:4px">Expand Routes</button>
         <button id="btn-layout" class="ctrl-btn" style="width:100%;margin-bottom:4px">Auto Layout</button>
         <button id="btn-save" class="ctrl-btn" style="width:100%;margin-bottom:4px">Save Layout</button>
         <button id="btn-load" class="ctrl-btn" style="width:100%;margin-bottom:4px">Load Layout</button>
@@ -782,12 +794,19 @@ GW_NODES.forEach(n => {{
     }});
 }});
 
+const routesExpanded = false;
+const midRouters = [];
 ROUTERS.forEach(n => {{
+    if (n.routeRole === "mid") {{
+        midRouters.push(n);
+        return;
+    }}
     if (!graph.hasNode(n.id)) {{
         graph.addNode(n.id, {{
             x: n.x, y: n.y, size: n.size, color: n.color,
             label: n.label, hostname: n.hostname || "", subnet: n.subnet, ports: "", port_count: 0,
-            nodeType: "router", originalColor: n.color, originalSize: n.size
+            nodeType: "router", originalColor: n.color, originalSize: n.size,
+            routeRole: n.routeRole
         }});
     }}
 }});
@@ -803,10 +822,72 @@ SCANNERS.forEach(sc => {{
     }}
 }});
 
-ROUTE_EDGES.forEach(e => {{
-    if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
-        try {{ graph.addEdge(e.source, e.target, {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5}}); }} catch(ex) {{}}
-    }}
+// Build collapsed route edges (skip mid-hop routers)
+const midIds = new Set(midRouters.map(r => r.id));
+function addCollapsedRouteEdges() {{
+    Object.entries(SUBNET_ROUTES).forEach(([sn, path]) => {{
+        const visible = path.filter(h => !midIds.has(h));
+        for (let i = 0; i < visible.length - 1; i++) {{
+            if (graph.hasNode(visible[i]) && graph.hasNode(visible[i+1])) {{
+                try {{ graph.addEdge(visible[i], visible[i+1], {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
+            }}
+        }}
+    }});
+}}
+addCollapsedRouteEdges();
+let routeViewExpanded = false;
+
+function expandRoutes() {{
+    // Remove collapsed route edges
+    const toRemove = [];
+    graph.forEachEdge((e, a) => {{ if (a.isRoute) toRemove.push(e); }});
+    toRemove.forEach(e => {{ try {{ graph.dropEdge(e); }} catch(ex) {{}} }});
+    // Add mid routers
+    midRouters.forEach(n => {{
+        if (!graph.hasNode(n.id)) {{
+            graph.addNode(n.id, {{
+                x: n.x, y: n.y, size: n.size, color: n.color,
+                label: n.label, hostname: n.hostname || "", subnet: n.subnet, ports: "", port_count: 0,
+                nodeType: "router", originalColor: n.color, originalSize: n.size,
+                routeRole: "mid"
+            }});
+        }}
+    }});
+    // Add all route edges
+    ROUTE_EDGES.forEach(e => {{
+        if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
+            try {{ graph.addEdge(e.source, e.target, {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
+        }}
+    }});
+    routeViewExpanded = true;
+    renderer.refresh();
+}}
+
+function collapseRoutes() {{
+    // Remove all route edges
+    const toRemove = [];
+    graph.forEachEdge((e, a) => {{ if (a.isRoute) toRemove.push(e); }});
+    toRemove.forEach(e => {{ try {{ graph.dropEdge(e); }} catch(ex) {{}} }});
+    // Remove mid routers
+    midRouters.forEach(n => {{
+        if (graph.hasNode(n.id)) {{
+            graph.forEachEdge(n.id, (edge) => {{ try {{ graph.dropEdge(edge); }} catch(ex) {{}} }});
+            graph.dropNode(n.id);
+        }}
+    }});
+    addCollapsedRouteEdges();
+    routeViewExpanded = false;
+    renderer.refresh();
+}}
+
+// Legacy compat — still loads all edges from ROUTE_EDGES if no SUBNET_ROUTES
+if (Object.keys(SUBNET_ROUTES).length === 0) {{
+    ROUTE_EDGES.forEach(e => {{
+        if (graph.hasNode(e.source) && graph.hasNode(e.target)) {{
+            try {{ graph.addEdge(e.source, e.target, {{color: "#555566", size: 1.5, originalEdgeColor: "#555566", originalEdgeSize: 1.5, isRoute: true}}); }} catch(ex) {{}}
+        }}
+    }});
+}}
 }});
 
 function expandSubnet(subnet) {{
@@ -1435,6 +1516,16 @@ function runForceLayout() {{
     renderer.refresh();
     localStorage.setItem(getLayoutKey(), JSON.stringify(savePositions()));
 }}
+
+document.getElementById("btn-toggle-routes").onclick = () => {{
+    if (routeViewExpanded) {{
+        collapseRoutes();
+        document.getElementById("btn-toggle-routes").textContent = "Expand Routes";
+    }} else {{
+        expandRoutes();
+        document.getElementById("btn-toggle-routes").textContent = "Collapse Routes";
+    }}
+}};
 
 document.getElementById("btn-layout").onclick = () => {{
     runForceLayout();
