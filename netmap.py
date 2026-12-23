@@ -588,7 +588,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             col = i % cols
             row = i // cols
             ox = col * spacing - (cols * spacing) / 2
-            oy = -((row + 1) * spacing)
+            oy = (row + 1) * spacing
             sources = sorted(host_sources.get(ip, []))
             stale = ip not in latest_hosts and len(scan_times) > 1
             src_times = []
@@ -1169,7 +1169,10 @@ function expandSupernet(snId) {{
     const snAttrs = graph.getNodeAttributes(snId);
     const subs = snAttrs.subnets || [];
     const count = subs.length;
-    const spacing = 30;
+    // Space /24 gateways far enough apart so host grids don't overlap
+    const maxHostsInSub = Math.max(...subs.map(s => (SUBNET_HOSTS[s] || []).length), 1);
+    const hostGridSize = Math.ceil(Math.sqrt(maxHostsInSub)) * 12 + 20;
+    const spacing = Math.max(50, hostGridSize);
     const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
     const rows = Math.ceil(count / cols);
     const totalW = (cols - 1) * spacing;
