@@ -1169,20 +1169,23 @@ function expandSupernet(snId) {{
     const snAttrs = graph.getNodeAttributes(snId);
     const subs = snAttrs.subnets || [];
     const count = subs.length;
-    // Space /24 gateways far enough apart so host grids don't overlap
+    // Space /24 gateways: X by grid width, Y by grid height + padding
     const maxHostsInSub = Math.max(...subs.map(s => (SUBNET_HOSTS[s] || []).length), 1);
-    const hostGridSize = Math.ceil(Math.sqrt(maxHostsInSub)) * 12 + 20;
-    const spacing = Math.max(50, hostGridSize);
+    const hostCols = Math.max(1, Math.ceil(Math.sqrt(maxHostsInSub)));
+    const hostRows = Math.ceil(maxHostsInSub / hostCols);
+    const hSpacing = 12;
+    const xSpacing = Math.max(50, hostCols * hSpacing + 30);
+    const ySpacing = Math.max(50, hostRows * hSpacing + 40);
     const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
     const rows = Math.ceil(count / cols);
-    const totalW = (cols - 1) * spacing;
+    const totalW = (cols - 1) * xSpacing;
     subs.forEach((subnet, i) => {{
         const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
         if (!gwData) return;
         const col = i % cols;
         const row = Math.floor(i / cols);
-        const gx = snAttrs.x - totalW / 2 + col * spacing;
-        const gy = snAttrs.y - (row + 1) * spacing;
+        const gx = snAttrs.x - totalW / 2 + col * xSpacing;
+        const gy = snAttrs.y - (row + 1) * ySpacing;
         if (!graph.hasNode(gwData.id)) {{
             graph.addNode(gwData.id, {{
                 x: gx, y: gy, size: gwData.size, color: gwData.color,
