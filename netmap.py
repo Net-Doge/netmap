@@ -974,36 +974,70 @@ infoLabel.addEventListener("change", () => {{
 
 // Trace route highlight
 let traceActive = false;
+let traceNodeA = null;
 const btnTrace = document.getElementById("btn-trace");
 
-function findRouteToNode(nodeId) {{
+function getRouteForNode(nodeId) {{
     const attrs = graph.getNodeAttributes(nodeId);
     const subnet = attrs.subnet;
-    const gwId = "gw:" + subnet;
-    let pathNodes = new Set();
+    const route = SUBNET_ROUTES[subnet] || [];
+    return [...route];
+}}
+
+function findRouteBetween(nodeA, nodeB) {{
+    const routeA = getRouteForNode(nodeA);
+    const routeB = getRouteForNode(nodeB);
+    let pathNodes = new Set([nodeA, nodeB]);
     let pathEdges = new Set();
-    pathNodes.add(nodeId);
-    if (graph.hasNode(gwId)) pathNodes.add(gwId);
-    for (const [sn, route] of Object.entries(SUBNET_ROUTES)) {{
-        if (sn !== subnet) continue;
-        route.forEach(hop => {{ if (graph.hasNode(hop)) pathNodes.add(hop); }});
+    const attrsA = graph.getNodeAttributes(nodeA);
+    const attrsB = graph.getNodeAttributes(nodeB);
+    const gwA = "gw:" + attrsA.subnet;
+    const gwB = "gw:" + attrsB.subnet;
+    if (graph.hasNode(gwA)) pathNodes.add(gwA);
+    if (graph.hasNode(gwB)) pathNodes.add(gwB);
+
+    // Find shared prefix (common hops from scanner outward)
+    let shared = 0;
+    for (let i = 0; i < Math.min(routeA.length, routeB.length); i++) {{
+        if (routeA[i] === routeB[i]) shared = i + 1;
+        else break;
+    }}
+
+    // Path: nodeA -> gwA -> routeA (reversed to shared) -> routeB (from shared) -> gwB -> nodeB
+    const pathA = routeA.slice(0, shared);
+    const branchA = routeA.slice(shared);
+    const branchB = routeB.slice(shared);
+
+    pathA.forEach(h => {{ if (graph.hasNode(h)) pathNodes.add(h); }});
+    branchA.forEach(h => {{ if (graph.hasNode(h)) pathNodes.add(h); }});
+    branchB.forEach(h => {{ if (graph.hasNode(h)) pathNodes.add(h); }});
+
+    // Collect edges along both full routes
+    function addEdgesAlongRoute(route) {{
         for (let i = 0; i < route.length - 1; i++) {{
+            if (!graph.hasNode(route[i]) || !graph.hasNode(route[i+1])) continue;
             graph.forEachEdge(route[i], (edge, ea, src, tgt) => {{
                 if ((src === route[i] && tgt === route[i+1]) || (tgt === route[i] && src === route[i+1]))
                     pathEdges.add(edge);
             }});
         }}
     }}
-    if (graph.hasNode(gwId) && graph.hasNode(nodeId) && gwId !== nodeId) {{
-        graph.forEachEdge(gwId, (edge, ea, src, tgt) => {{
-            if (src === nodeId || tgt === nodeId) pathEdges.add(edge);
-        }});
-    }}
+    addEdgesAlongRoute(routeA);
+    addEdgesAlongRoute(routeB);
+
+    // gw <-> host edges
+    [{{gw: gwA, host: nodeA}}, {{gw: gwB, host: nodeB}}].forEach(({{gw, host}}) => {{
+        if (graph.hasNode(gw) && graph.hasNode(host) && gw !== host) {{
+            graph.forEachEdge(gw, (edge, ea, src, tgt) => {{
+                if (src === host || tgt === host) pathEdges.add(edge);
+            }});
+        }}
+    }});
+
     return {{pathNodes, pathEdges}};
 }}
 
-function highlightTrace(nodeId) {{
-    const {{pathNodes, pathEdges}} = findRouteToNode(nodeId);
+function applyTrace(pathNodes, pathEdges) {{
     traceActive = true;
     btnTrace.textContent = "Clear Trace";
     btnTrace.style.background = "#4a2a2a";
@@ -1021,6 +1055,7 @@ function highlightTrace(nodeId) {{
 
 function clearTrace() {{
     traceActive = false;
+    traceNodeA = null;
     btnTrace.textContent = "Trace Route";
     btnTrace.style.background = "#2a2a4a";
     btnTrace.style.color = "#88aaff";
@@ -1039,7 +1074,17 @@ function clearTrace() {{
 btnTrace.onclick = () => {{
     if (traceActive) {{ clearTrace(); return; }}
     if (!selectedNode) return;
-    highlightTrace(selectedNode);
+    if (!traceNodeA) {{
+        traceNodeA = selectedNode;
+        btnTrace.textContent = "Select 2nd node...";
+        btnTrace.style.background = "#2a4a2a";
+        btnTrace.style.color = "#44ff44";
+        graph.setNodeAttribute(traceNodeA, "color", "#44ff44");
+        renderer.refresh();
+    }} else {{
+        const {{pathNodes, pathEdges}} = findRouteBetween(traceNodeA, selectedNode);
+        applyTrace(pathNodes, pathEdges);
+    }}
 }};
 
 // Drag gateway = move group
