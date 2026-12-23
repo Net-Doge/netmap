@@ -313,6 +313,15 @@ def hsl_to_hex(h, s, l):
     return "#{:02x}{:02x}{:02x}".format(int((r+m)*255), int((g+m)*255), int((b+m)*255))
 
 
+def dim_color(hex_color, factor=0.6):
+    """Dim a hex color by multiplying RGB channels."""
+    hex_color = hex_color.lstrip("#")
+    r = int(int(hex_color[0:2], 16) * factor)
+    g = int(int(hex_color[2:4], 16) * factor)
+    b = int(int(hex_color[4:6], 16) * factor)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
 def color_for_subnet(subnet):
     h = int(hashlib.md5(subnet.encode()).hexdigest()[:6], 16)
     hue = h % 360
@@ -393,16 +402,19 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
         })
 
         host_list = []
+        host_color = dim_color(subnet_colors[subnet], 0.55)
         spacing = max(10, min(18, 6 + len(ips) // 15))
+        rows_total = math.ceil(len(ips) / cols)
         for i, ip in enumerate(ips):
             ports = hosts[ip]
             port_str = ", ".join(f"{p}/{pr}" for p, pr in sorted(ports))
             hn = hostnames.get(ip, "")
             label = f"{hn} ({ip})" if hn else ip
             size = max(4, min(14, 3 + len(ports) * 2))
-            rows = math.ceil(len(ips) / cols)
-            ox = (i % cols) * spacing - (cols * spacing) / 2
-            oy = (i // cols) * spacing - (rows * spacing) / 2
+            col = i % cols
+            row = i // cols
+            ox = col * spacing - (cols * spacing) / 2
+            oy = (row + 1) * spacing
             sources = sorted(host_sources.get(ip, []))
             stale = ip not in latest_hosts and len(scan_times) > 1
             src_times = []
@@ -417,7 +429,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
                 "ox": ox,
                 "oy": oy,
                 "size": size,
-                "color": subnet_colors[subnet],
+                "color": host_color,
                 "subnet": subnet,
                 "hostname": hn,
                 "ports": port_str,
