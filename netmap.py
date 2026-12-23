@@ -401,25 +401,121 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             hops = rdata["hops"]
             gw_depth[subnet] = len(hops) + 1
 
+    router_positions = {}
+    # Build route tree for hybrid layout
+    # Tree: scanner → shared hops → branching hops → last hops
+    # Then subnets radially around last hops
     gw_positions = {}
-    gi = 0
-    for supernet in sorted(supernets.keys()):
-        subs = supernets[supernet]
-        group_angle = 2 * math.pi * gi / max(num_groups, 1)
-        gcx = outer_radius * math.cos(group_angle)
-        gcy = outer_radius * math.sin(group_angle)
-        if len(subs) == 1:
-            gw_positions[subs[0]] = (gcx, gcy)
-        else:
-            max_in_group = max(len(subnets[s]) for s in subs)
-            group_footprint = math.ceil(math.sqrt(max_in_group)) * 18
-            cluster_radius = max(group_footprint, len(subs) * group_footprint // 2)
-            for si, subnet in enumerate(sorted(subs)):
-                sub_angle = 2 * math.pi * si / len(subs) + group_angle
-                sx = gcx + cluster_radius * math.cos(sub_angle)
-                sy = gcy + cluster_radius * math.sin(sub_angle)
-                gw_positions[subnet] = (sx, sy)
-        gi += 1
+    if routes:
+        # Build tree from all route paths
+        tree_children = defaultdict(set)  # parent -> children
+        tree_leaves = defaultdict(list)   # last_router -> [subnets]
+        scanner_id = sorted(scanner_ips)[0] if scanner_ips else "__root__"
+
+        for subnet, rdata in routes.items():
+            hops = rdata["hops"]
+            route_routers = [h for h in hops if h in router_set or h in scanner_ips]
+            if not route_routers:
+                continue
+            # Connect scanner to first hop
+            if route_routers[0] not in scanner_ips:
+                tree_children[scanner_id].add(route_routers[0])
+            # Connect chain
+            for i in range(len(route_routers) - 1):
+                tree_children[route_routers[i]].add(route_routers[i+1])
+            # Last router connects to this subnet
+            tree_leaves[route_routers[-1]].append(subnet)
+
+        # Count leaf descendants for each node (for Y space allocation)
+        def count_leaves(node, visited=None):
+            if visited is None:
+                visited = set()
+            if node in visited:
+                return 0
+            visited.add(node)
+            children = tree_children.get(node, set())
+            direct = len(tree_leaves.get(node, []))
+            if not children and direct == 0:
+                return 1
+            return direct + sum(count_leaves(c, visited) for c in children)
+
+        # Layout tree: X = depth, Y = allocated vertical space
+        x_spacing = max(80, expand_footprint)
+        y_spacing = max(50, expand_footprint * 0.6)
+
+        def layout_tree(node, depth, y_start, y_end, visited=None):
+            if visited is None:
+                visited = set()
+            if node in visited:
+                return
+            visited.add(node)
+            y_mid = (y_start + y_end) / 2
+            if node not in scanner_ips:
+                router_positions[node] = (depth * x_spacing, y_mid)
+
+            # Collect children + leaf subnets, allocate Y proportionally
+            children = sorted(tree_children.get(node, set()))
+            leaf_subnets = tree_leaves.get(node, [])
+            items = []
+            for c in children:
+                if c not in visited:
+                    w = max(1, count_leaves(c, set(visited)))
+                    items.append(("router", c, w))
+            for sn in sorted(leaf_subnets):
+                items.append(("subnet", sn, 1))
+
+            if not items:
+                return
+
+            total_weight = sum(w for _, _, w in items)
+            y_cursor = y_start
+            for kind, item, weight in items:
+                slot = (y_end - y_start) * weight / total_weight
+                if kind == "router":
+                    layout_tree(item, depth + 1, y_cursor, y_cursor + slot, visited)
+                else:
+                    # Place gateway radially near parent router
+                    parent_x, parent_y = router_positions.get(node, (depth * x_spacing, y_mid))
+                    sy = y_cursor + slot / 2
+                    gw_positions[item] = (parent_x + x_spacing * 0.7, sy)
+                y_cursor += slot
+
+        total_leaves = max(1, count_leaves(scanner_id))
+        total_height = total_leaves * y_spacing
+        router_positions_temp = {}
+        router_positions = router_positions_temp
+        layout_tree(scanner_id, 0, -total_height / 2, total_height / 2)
+        router_positions = router_positions_temp
+
+        # Place any gateways without routes (radial fallback)
+        placed_subnets = set(gw_positions.keys())
+        unplaced_gw = [s for s in subnet_list if s not in placed_subnets]
+        if unplaced_gw:
+            max_x = max((p[0] for p in gw_positions.values()), default=0)
+            for ui, sn in enumerate(sorted(unplaced_gw)):
+                angle = 2 * math.pi * ui / max(len(unplaced_gw), 1)
+                r = outer_radius
+                gw_positions[sn] = (max_x + r * math.cos(angle), r * math.sin(angle))
+    else:
+        # No routes — pure radial
+        gi = 0
+        for supernet in sorted(supernets.keys()):
+            subs = supernets[supernet]
+            group_angle = 2 * math.pi * gi / max(num_groups, 1)
+            gcx = outer_radius * math.cos(group_angle)
+            gcy = outer_radius * math.sin(group_angle)
+            if len(subs) == 1:
+                gw_positions[subs[0]] = (gcx, gcy)
+            else:
+                max_in_group = max(len(subnets[s]) for s in subs)
+                group_footprint = math.ceil(math.sqrt(max_in_group)) * 18
+                cluster_radius = max(group_footprint, len(subs) * group_footprint // 2)
+                for si, subnet in enumerate(sorted(subs)):
+                    sub_angle = 2 * math.pi * si / len(subs) + group_angle
+                    sx = gcx + cluster_radius * math.cos(sub_angle)
+                    sy = gcy + cluster_radius * math.sin(sub_angle)
+                    gw_positions[subnet] = (sx, sy)
+            gi += 1
 
     gw_nodes = []
     subnet_hosts = {}
@@ -581,59 +677,6 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             if not h.startswith("???:"):
                 last_hop_set.add(h)
                 break
-
-    # Place last-hop routers close to their target gateways
-    # Place earlier routers on inner rings with wide spread
-    router_positions = {}
-
-    # First pass: last-hop routers — small offset from gateway
-    for rip in last_hop_set:
-        if rip not in router_set:
-            continue
-        targets = router_targets.get(rip, set())
-        if not targets:
-            continue
-        # Average position of target gateways
-        gxs = [gw_positions.get(t, (0, 0))[0] for t in targets]
-        gys = [gw_positions.get(t, (0, 0))[1] for t in targets]
-        avg_gx = sum(gxs) / len(gxs)
-        avg_gy = sum(gys) / len(gys)
-        # Place 15% inward from gateway toward center
-        router_positions[rip] = (avg_gx * 0.85, avg_gy * 0.85)
-
-    # Second pass: non-last-hop routers on rings
-    remaining = [r for r in router_set if r not in router_positions]
-    remaining_by_depth = defaultdict(list)
-    for rip in remaining:
-        d = router_depth.get(rip, 1)
-        remaining_by_depth[d].append(rip)
-
-    for depth in sorted(remaining_by_depth.keys()):
-        ring_routers = remaining_by_depth[depth]
-        # Inner rings: depth 1 at 20%, spread outward but stay well inside last-hops
-        ring_radius = outer_radius * (0.2 + 0.4 * depth / max(max_depth, 1))
-        for ri, rip in enumerate(sorted(ring_routers, key=lambda r: sorted(router_targets[r]))):
-            targets = router_targets[rip]
-            if targets:
-                target_angles = []
-                for t in targets:
-                    gp = gw_positions.get(t, (0, 0))
-                    target_angles.append(math.atan2(gp[1], gp[0]))
-                avg_angle = math.atan2(
-                    sum(math.sin(a) for a in target_angles) / len(target_angles),
-                    sum(math.cos(a) for a in target_angles) / len(target_angles)
-                )
-                spread = 0.6 / max(depth, 1)
-                ring_count = len([r for r in ring_routers
-                                  if router_targets[r] & targets])
-                offset = (ri - ring_count / 2) * spread
-                angle = avg_angle + offset
-            else:
-                angle = 2 * math.pi * ri / max(len(ring_routers), 1)
-            router_positions[rip] = (
-                ring_radius * math.cos(angle),
-                ring_radius * math.sin(angle)
-            )
 
     unplaced = router_set - set(router_positions.keys())
     for ri, rip in enumerate(sorted(unplaced)):
