@@ -414,7 +414,7 @@ def build_html(hosts, hostnames, routes, host_sources, scanner_ips, latest_hosts
             col = i % cols
             row = i // cols
             ox = col * spacing - (cols * spacing) / 2
-            oy = (row + 1) * spacing
+            oy = -((row + 1) * spacing)
             sources = sorted(host_sources.get(ip, []))
             stale = ip not in latest_hosts and len(scan_times) > 1
             src_times = []
