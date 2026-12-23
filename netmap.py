@@ -1211,33 +1211,66 @@ function expandSupernet(snId) {{
     const count = subs.length;
     supernetChildren[snId] = [];
 
-    // Grid fan below supernet
+    // Group /24s by their last hop router
+    const snSubSet = new Set(subs);
+    const lastHopGroups = {{}};
+    const noHopSubs = [];
+    subs.forEach(subnet => {{
+        const path = SUBNET_ROUTES[subnet];
+        if (path && path.length > 0) {{
+            // Walk backwards to find last real router (not gw, not ???)
+            let lastHop = "__none__";
+            for (let j = path.length - 1; j >= 0; j--) {{
+                if (!path[j].startsWith("gw:") && !path[j].startsWith("sn:") && !path[j].startsWith("???:")) {{
+                    lastHop = path[j];
+                    break;
+                }}
+            }}
+            if (!lastHopGroups[lastHop]) lastHopGroups[lastHop] = [];
+            lastHopGroups[lastHop].push(subnet);
+        }} else {{
+            noHopSubs.push(subnet);
+        }}
+    }});
+    if (noHopSubs.length > 0) {{
+        lastHopGroups["__none__"] = (lastHopGroups["__none__"] || []).concat(noHopSubs);
+    }}
+
     const maxHostsInSub = Math.max(...subs.map(s => (SUBNET_HOSTS[s] || []).length), 1);
     const hostCols = Math.max(1, Math.ceil(Math.sqrt(maxHostsInSub)));
     const hostRows = Math.ceil(maxHostsInSub / hostCols);
     const hSpacing = 12;
     const xSpacing = Math.max(50, hostCols * hSpacing + 30);
     const ySpacing = Math.max(50, hostRows * hSpacing + 40);
-    const cols = Math.max(1, Math.ceil(Math.sqrt(count)));
-    const totalW = (cols - 1) * xSpacing;
 
-    subs.forEach((subnet, i) => {{
-        const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
-        if (!gwData) return;
-        const col = i % cols;
-        const row = Math.floor(i / cols);
-        const gx = snAttrs.x - totalW / 2 + col * xSpacing;
-        const gy = snAttrs.y - (row + 1) * ySpacing;
-        if (!graph.hasNode(gwData.id)) {{
-            graph.addNode(gwData.id, {{
-                x: gx, y: gy, size: gwData.size, color: gwData.color,
-                label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
-                nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
-                parentSupernet: snId
-            }});
-        }}
-        supernetChildren[snId].push(gwData.id);
-        try {{ graph.addEdge(snId, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
+    // Lay out each last-hop group as a column
+    const groupKeys = Object.keys(lastHopGroups);
+    const totalGroupW = (groupKeys.length - 1) * xSpacing * 2;
+    let groupX = snAttrs.x - totalGroupW / 2;
+
+    groupKeys.forEach(hopKey => {{
+        const groupSubs = lastHopGroups[hopKey];
+        const groupCols = Math.max(1, Math.ceil(Math.sqrt(groupSubs.length)));
+
+        groupSubs.forEach((subnet, i) => {{
+            const gwData = GW_NODES.find(g => g.id === "gw:" + subnet);
+            if (!gwData) return;
+            const col = i % groupCols;
+            const row = Math.floor(i / groupCols);
+            const gx = groupX + col * xSpacing;
+            const gy = snAttrs.y - (row + 1) * ySpacing;
+            if (!graph.hasNode(gwData.id)) {{
+                graph.addNode(gwData.id, {{
+                    x: gx, y: gy, size: gwData.size, color: gwData.color,
+                    label: gwData.label, hostname: "", subnet: gwData.subnet, ports: "", port_count: 0,
+                    nodeType: "gateway", originalColor: gwData.color, originalSize: gwData.size,
+                    parentSupernet: snId
+                }});
+            }}
+            supernetChildren[snId].push(gwData.id);
+            try {{ graph.addEdge(snId, gwData.id, {{color: "#333344", size: 1, originalEdgeColor: "#333344", originalEdgeSize: 1}}); }} catch(ex) {{}}
+        }});
+        groupX += Math.max(1, Math.ceil(Math.sqrt(groupSubs.length))) * xSpacing + xSpacing;
     }});
 
     // Reconnect route edges to individual gateways
