@@ -873,27 +873,10 @@ const renderer = new Sigma(graph, sigmaContainer, {{
     hoverRenderer: () => {{}},
 }});
 
-// Red ring overlay for stale nodes
-const staleCanvas = document.createElement("canvas");
-staleCanvas.style.position = "absolute";
-staleCanvas.style.top = "0";
-staleCanvas.style.left = "0";
-staleCanvas.style.pointerEvents = "none";
-staleCanvas.style.zIndex = "50";
-sigmaContainer.style.position = "relative";
-sigmaContainer.appendChild(staleCanvas);
-// Ensure stale canvas is above all sigma layers
-Array.from(sigmaContainer.querySelectorAll("canvas")).forEach(c => {{
-    if (c !== staleCanvas) c.style.zIndex = "1";
-}});
 
-function drawStaleRings() {{
-    const w = sigmaContainer.offsetWidth;
-    const h = sigmaContainer.offsetHeight;
-    staleCanvas.width = w;
-    staleCanvas.height = h;
-    const ctx = staleCanvas.getContext("2d");
-    ctx.clearRect(0, 0, w, h);
+// Draw stale rings on labels canvas layer
+renderer.on("afterRender", () => {{
+    const ctx = renderer.getCanvases().labels.getContext("2d");
     graph.forEachNode((node, attrs) => {{
         if (!attrs.stale) return;
         const dd = renderer.getNodeDisplayData(node);
@@ -904,8 +887,7 @@ function drawStaleRings() {{
         ctx.lineWidth = 2;
         ctx.stroke();
     }});
-}}
-renderer.on("afterRender", drawStaleRings);
+}});
 
 // Last Seen filter
 document.getElementById("filter-scan").onchange = (e) => {{
